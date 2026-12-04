@@ -1,0 +1,109 @@
+project: orthogauge
+version: "1.1.0"
+seed: 20261204
+max_length: 512
+ablation_max_length: 1024
+
+models:
+  primary_families:
+    qwen25:
+      base_id: "Qwen/Qwen2.5-7B"
+      base_sha: "d149729398750b98c0af14eb82c78cfe92750796"
+      inst_id: "Qwen/Qwen2.5-7B-Instruct"
+      inst_sha: "a09a35458c702b33eeacc393d103063234e8bc28"
+      d_model: 3584
+      num_layers: 28
+      norm_type: "rmsnorm"
+      layers:
+        53: 15
+        87: 24
+    olmo2:
+      base_id: "allenai/OLMo-2-1124-7B"
+      base_sha: "7df9a82518afdecae4e8c026b27adccc8c1f0032"
+      inst_id: "allenai/OLMo-2-1124-7B-Instruct"
+      inst_sha: "470b1fba1ae01581f270116362ee4aa1b97f4c84"
+      sft_id: "allenai/OLMo-2-1124-7B-SFT"
+      sft_sha: "1de02c0175118a9de5854aec80a1f970e701e928"
+      dpo_id: "allenai/OLMo-2-1124-7B-DPO"
+      dpo_sha: "e34ea60adff2e575f4fe7569eaffd1b28509b6fd"
+      d_model: 4096
+      num_layers: 32
+      norm_type: "rmsnorm"
+      layers:
+        53: 17
+        87: 28
+    mistral:
+      base_id: "mistralai/Mistral-7B-v0.3"
+      base_sha: "caa1feb0e54d415e2df31207e5f4e273e33509b1"
+      inst_id: "mistralai/Mistral-7B-Instruct-v0.3"
+      inst_sha: "c170c708c41dac9275d15a8fff4eca08d52bab71"
+      d_model: 4096
+      num_layers: 32
+      norm_type: "rmsnorm"
+      ignore_patterns: ["consolidated.safetensors"]
+      layers:
+        53: 17
+        87: 28
+
+  auxiliary:
+    falcon7b:
+      base_id: "tiiuae/falcon-7b"
+      base_sha: "ec89142b67d748a1865ea4451372db8313ada0d8"
+      inst_id: "tiiuae/falcon-7b-instruct"
+      inst_sha: "8782b5c5d8c9290412416618f36a133653e85285"
+      norm_type: "layernorm"
+    smollm2_1p7b:
+      base_id: "HuggingFaceTB/SmolLM2-1.7B"
+      base_sha: "effd688a12921b4cc83e3312b6feb579f70f9c71"
+      norm_type: "rmsnorm"
+    qwen25_3b:
+      base_id: "Qwen/Qwen2.5-3B"
+      base_sha: "3aab1f1954e9cc14eb9509a215f9e5ca08227a9b"
+      norm_type: "rmsnorm"
+    deepseek_r1_distill_qwen7b:
+      base_id: "deepseek-ai/DeepSeek-R1-Distill-Qwen-7B"
+      base_sha: "916b56a44061fd5cd7d6a8fb632557ed4f724f60"
+      norm_type: "rmsnorm"
+
+jacobian:
+  primary_passages: 128
+  aux_passages: 64
+  passage_tokens: 128
+  cotangent_chunk: 64
+  microbatch_size: 16
+  depths_pct: [53, 87]
+
+vocab:
+  anchor_words: 6000
+  val_words: 1000
+  probe_words: 512
+
+procrustes:
+  default_eta: 1.0
+  whitened_eta_floor: 0.1
+  symmetrize: true
+
+kernels:
+  shrinkage_beta: 0.05
+  deflate_top1_pc: true
+
+stage0_kill_gate:
+  total_docs: 600
+  dev_docs: 200
+  gate_docs: 400
+  min_cka_cross_family: 0.70
+  max_vjp_rel_err_fp32: 1.0e-4
+  max_vjp_rel_err_bf16: 1.0e-2
+  gate1_min_auroc: 0.72
+  gate1_min_lift_vs_null: 0.15
+  gate1_min_lift_vs_logit_cov: 0.03
+  gate2_min_resid_auroc: 0.58
+  gate2_max_lrt_p: 0.01
+  gate3_min_lift_vs_controls_auroc: 0.03
+  gate3_min_lift_vs_controls_tpr_pp: 3.0
+
+compute_budget:
+  planned_cu_max: 235.0
+  hard_cap_cu: 310.0
+  max_burst_minutes: 38
+  internal_guard_seconds: 2300
