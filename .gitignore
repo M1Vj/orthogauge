@@ -1,0 +1,50 @@
+# Python / virtualenvs
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Local caches, raw downloaded data, model weights, heavy checkpoints
+.cache/
+data/raw/
+data/cache/
+checkpoints/
+artifacts_tmp/
+*.pt
+*.pth
+*.bin
+*.safetensors
+*.tar.gz
+*.zip
+*.jsonl.tmp
+*.parquet
+
+# Tooling state
+.omc/
+.worktrees/
+.playwright-mcp/
+*.log
+
+# Never commit env files or credentials
+.env
+.env.*
+*oauth*
+*secret*
+*credential*
+*.pem
+*.key
+
