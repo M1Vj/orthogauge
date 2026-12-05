@@ -577,15 +577,18 @@ def plot_fig2_theorem2_vjp_verification(
         )
 
     # Clean inline threshold tags in open whitespace (zero bar or spine overlap)
-    x_fp32_tag = 0.50 if n >= 2 else -0.40
+    # Center FP32 gate tag strictly in the open corridor between model 0 and model 1 low-prec bars:
+    # model 0 low-prec right edge = w + gap, model 1 low-prec left edge = 1 + gap -> midpoint = 0.5 + w/2 + gap
+    x_fp32_tag = (0.5 + w / 2.0 + gap) if n >= 2 else -0.40
     ax1.text(
         x_fp32_tag,
-        1e-4 * 1.32,
-        "FP32 gate (1e-4)",
+        1e-4 * 1.28,
+        "FP32 gate\n(1e-4)" if n >= 2 else "FP32 gate (1e-4)",
         ha="center" if n >= 2 else "left",
         va="bottom",
-        fontsize=7.6,
+        fontsize=7.4,
         fontweight="bold",
+        linespacing=1.15,
         color=OI_GREEN,
         bbox=LABEL_HALO,
         zorder=6,

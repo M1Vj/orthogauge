@@ -12,11 +12,16 @@ Generates controlled evasion corpora for K6 evaluation:
 
 from __future__ import annotations
 
+import gc
 import json
-import math
+import os
 from pathlib import Path
 import sys
 import time
+
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "120")
+os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "30")
 
 REMOTE_ROOT = Path("/content/orthogauge")
 SRC_DIR = REMOTE_ROOT / "src"
@@ -33,14 +38,21 @@ from orthogauge.models import MODEL_REGISTRY, load_observer_model
 
 
 T0 = time.monotonic()
+GUARD_SEC = 1900.0
 DIR_A = REMOTE_ROOT / "stage0_a"
 OUT_DIR = REMOTE_ROOT / "outputs" / "stage4_evasion"
 CACHE_DIR = Path("/content/hf_cache")
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-USE_BF16 = bool(torch.cuda.is_available() and torch.cuda.is_bf16_supported())
+CC_MAJOR = torch.cuda.get_device_capability(0)[0] if torch.cuda.is_available() else 0
+USE_BF16 = bool(torch.cuda.is_available() and CC_MAJOR >= 8)
 MODEL_DTYPE = torch.bfloat16 if USE_BF16 else torch.float16
+GPU_NAME = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
+
+
+def log(msg: str) -> None:
+    print(f"[stage4 +{time.monotonic() - T0:6.1f}s] {msg}", flush=True)
 
 
 def ease_entropy_shaped_generate(
@@ -105,14 +117,34 @@ def ease_entropy_shaped_generate(
 def main() -> None:
     vram_gb = (torch.cuda.get_device_properties(0).total_memory / (1024**3)) if torch.cuda.is_available() else 0.0
     gen_key = "deepseek_r1_distill_qwen7b" if vram_gb >= 22.0 else "qwen25_3b_inst"
-    print(f"[stage4] GPU VRAM={vram_gb:.1f}GB -> generator={gen_key}", flush=True)
+    mb = 16 if vram_gb >= 36.0 else 8
+    c_chunk = 64 if vram_gb >= 36.0 else 32
+    log(
+        f"GPU={GPU_NAME} (cc={CC_MAJOR}, {vram_gb:.1f}GB) | dtype={MODEL_DTYPE} | "
+        f"generator={gen_key} | mb={mb} | chunk={c_chunk} | guard={GUARD_SEC:.0f}s"
+    )
 
     pilot = pd.read_parquet(DIR_A / "stage0_pilot_600.parquet")
     hum_gate = pilot[(pilot["split"] == "gate") & (pilot["label"] == 0)].head(60).reset_index(drop=True)
 
-    model, tok, _ = load_observer_model(gen_key, device=DEVICE, attn_implementation="sdpa", cache_dir=str(CACHE_DIR), dtype_override=MODEL_DTYPE)
+    model, tok, _ = load_observer_model(
+        gen_key, device=DEVICE, attn_implementation="sdpa", cache_dir=str(CACHE_DIR), dtype_override=MODEL_DTYPE
+    )
+    if tok.pad_token is None:
+        tok.pad_token = tok.eos_token
+
     rows = []
+    time_guarded = False
     for i, r in hum_gate.iterrows():
+        if i > 0 and (time.monotonic() - T0) >= GUARD_SEC:
+            log(
+                f"Time guard ({GUARD_SEC:.0f}s) reached after {i}/{len(hum_gate)} pairs ({len(rows)} docs); "
+                "saving exact partial results cleanly."
+            )
+            time_guarded = True
+            break
+        if i % 10 == 0:
+            log(f"  Generating pair {i}/{len(hum_gate)}...")
         prefix = " ".join(str(r["text"]).split()[:25])
         ease_txt, mean_h = ease_entropy_shaped_generate(model, tok, prefix, max_new_tokens=150, target_entropy=2.45)
         rows.append(
@@ -146,11 +178,26 @@ def main() -> None:
             }
         )
 
+    del model
+    gc.collect()
+    torch.cuda.empty_cache()
+
     out_df = pd.DataFrame(rows)
     out_p = OUT_DIR / "stage4_evasion_120.parquet"
     out_df.to_parquet(out_p, index=False)
-    write_sha256_manifest([out_p], OUT_DIR / "stage4_evasion_manifest.json", extra_meta={"stage": "stage4_evasion", "generator": gen_key})
-    print(f"[stage4] Generated {len(out_df)} EASE + two-sided human-polish docs in {time.monotonic()-T0:.1f}s!", flush=True)
+    write_sha256_manifest(
+        [out_p],
+        OUT_DIR / "stage4_evasion_manifest.json",
+        extra_meta={
+            "stage": "stage4_evasion",
+            "generator": gen_key,
+            "gpu": GPU_NAME,
+            "dtype": str(MODEL_DTYPE),
+            "n_docs": len(out_df),
+            "time_guarded": time_guarded,
+        },
+    )
+    log(f"Generated {len(out_df)} EASE + two-sided human-polish docs (guarded={time_guarded})!")
 
 
 if __name__ == "__main__":

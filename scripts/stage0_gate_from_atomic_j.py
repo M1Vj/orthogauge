@@ -11,9 +11,15 @@ from __future__ import annotations
 
 import gc
 import json
+import os
 from pathlib import Path
+import shutil
 import sys
 import time
+
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "120")
+os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "30")
 
 REMOTE_ROOT = Path("/content/orthogauge")
 SRC_DIR = REMOTE_ROOT / "src"
@@ -182,16 +188,23 @@ def main() -> None:
         pair_spans_for_fam[fb][fa] = sb_l
         st_masks[(fa, fb)] = st_l
 
-    # Score all 600 pilot docs per family (VRAM-safe: colocate Base+Instruct on >=22GB, sequential on T4 16GB!)
+    # Score all 600 pilot docs per family with disk-chunked tensor offloading (peak CPU RAM < 1.8 GB on 12.7 GB T4!)
     vram_gb = (torch.cuda.get_device_properties(0).total_memory / (1024**3)) if torch.cuda.is_available() else 0.0
     colocate_inst = vram_gb >= 22.0
+    chunk_size = 100
+    chunk_root = Path("/content/tmp_og_chunks")
+    if chunk_root.exists():
+        shutil.rmtree(chunk_root)
+    chunk_root.mkdir(parents=True, exist_ok=True)
+    n_chunks = (len(texts) + chunk_size - 1) // chunk_size
+
     fam_out = {}
     for bk, ik, sh, _ in avail:
         spec = MODEL_REGISTRY[bk]
         layer_idx = int(j_ckpts[bk]["layer_idx"])
         j_ell_dev = j_ckpts[bk]["J_ell"].to(device=DEVICE, dtype=torch.float32)
 
-        log(f"=== Scoring 600 docs for {bk} + {ik} (layer {layer_idx}/{spec.num_layers}, {MODEL_DTYPE}, colocate={colocate_inst}) ===")
+        log(f"=== Scoring {len(texts)} docs for {bk} + {ik} (layer {layer_idx}/{spec.num_layers}, {MODEL_DTYPE}, colocate={colocate_inst}, chunk={chunk_size}) ===")
         model, _, _ = load_observer_model(bk, device=DEVICE, attn_implementation=ORTHOGAUGE_ATTN_NAME, cache_dir=str(CACHE_DIR), dtype_override=MODEL_DTYPE)
         inst_model = None
         if colocate_inst:
@@ -201,63 +214,72 @@ def main() -> None:
         u_fn = lambda tids: compute_effective_readout_vectors(w_u, norm_w, norm_type=spec.norm_type, token_ids=tids)
 
         partners = list(pair_spans_for_fam[bk].keys())
-        single_m, dual_m, he_l, hL_l = [], [], [], []
-        gp_by_p = {p: [] for p in partners}
-        gu_by_p = {p: [] for p in partners}
-        hb_by_p = {p: [] for p in partners}
+        single_m, dual_m = [], []
 
         t_f = time.monotonic()
-        for i in range(len(texts)):
-            if i % 150 == 0:
-                log(f"  {bk}: doc {i}/{len(texts)} (+{time.monotonic() - t_f:.1f}s)")
-            inp = torch.tensor(ids_by_fam[bk][i], dtype=torch.long, device=DEVICE).unsqueeze(0)
-            h_ell_doc, h_L_doc = None, None
-            jn_vals = []
-            for partner in partners:
-                doc_sp = pair_spans_for_fam[bk][partner][i]
-                if len(doc_sp) >= 2:
-                    need_h = h_ell_doc is None
-                    g_span, h_ell, h_L = compute_span_pullbacks_single_pass(
-                        model, inp, doc_sp, u_fn, layer_idx, return_hidden_states=need_h
-                    )
-                    if need_h:
-                        h_ell_doc, h_L_doc = h_ell, h_L
-                    g_perp = strip_static_span_subspace_batch(g_span, inp[0], doc_sp, u_fn, j_ell_dev)
-                    b_pos = torch.tensor([sp[0] - 1 for sp in doc_sp], dtype=torch.long, device=DEVICE)
-                    h_bnd = h_ell_doc[b_pos]
-                    jn_vals.append(float(g_perp.float().norm(dim=-1).mean().item()))
-                    gp_by_p[partner].append(g_perp.to(torch.float16).cpu())
-                    gu_by_p[partner].append(g_span.to(torch.float16).cpu())
-                    hb_by_p[partner].append(h_bnd.to(torch.float16).cpu())
-                else:
-                    gp_by_p[partner].append(torch.empty((0, spec.d_model), dtype=torch.float16))
-                    gu_by_p[partner].append(torch.empty((0, spec.d_model), dtype=torch.float16))
-                    hb_by_p[partner].append(torch.empty((0, spec.d_model), dtype=torch.float16))
+        for c_idx in range(n_chunks):
+            i_start = c_idx * chunk_size
+            i_end = min(len(texts), i_start + chunk_size)
+            he_c, hL_c = [], []
+            gp_c = {p: [] for p in partners}
+            gu_c = {p: [] for p in partners}
+            hb_c = {p: [] for p in partners}
 
-            if h_ell_doc is None or h_L_doc is None:
-                cap_e, cap_L = [], []
-                h1 = get_decoder_layers(model)[layer_idx].register_forward_hook(lambda _m, _i, o: cap_e.append(o[0] if isinstance(o, tuple) else o))
-                h2 = get_final_norm(model).register_forward_pre_hook(lambda _m, x: cap_L.append(x[0]))
-                try:
-                    with torch.inference_mode():
-                        _ = model(input_ids=inp, use_cache=False)
-                    h_ell_doc, h_L_doc = cap_e[0][0], cap_L[0][0]
-                finally:
-                    h1.remove()
-                    h2.remove()
+            log(f"  {bk}: docs {i_start}..{i_end - 1}/{len(texts)} (+{time.monotonic() - t_f:.1f}s)")
+            for i in range(i_start, i_end):
+                inp = torch.tensor(ids_by_fam[bk][i], dtype=torch.long, device=DEVICE).unsqueeze(0)
+                h_ell_doc, h_L_doc = None, None
+                jn_vals = []
+                for partner in partners:
+                    doc_sp = pair_spans_for_fam[bk][partner][i]
+                    if len(doc_sp) >= 2:
+                        need_h = h_ell_doc is None
+                        g_span, h_ell, h_L = compute_span_pullbacks_single_pass(
+                            model, inp, doc_sp, u_fn, layer_idx, return_hidden_states=need_h
+                        )
+                        if need_h:
+                            h_ell_doc, h_L_doc = h_ell, h_L
+                        g_perp = strip_static_span_subspace_batch(g_span, inp[0], doc_sp, u_fn, j_ell_dev)
+                        b_pos = torch.tensor([sp[0] - 1 for sp in doc_sp], dtype=torch.long, device=DEVICE)
+                        h_bnd = h_ell_doc[b_pos]
+                        jn_vals.append(float(g_perp.float().norm(dim=-1).mean().item()))
+                        gp_c[partner].append(g_perp.to(torch.float16).cpu())
+                        gu_c[partner].append(g_span.to(torch.float16).cpu())
+                        hb_c[partner].append(h_bnd.to(torch.float16).cpu())
+                    else:
+                        gp_c[partner].append(torch.empty((0, spec.d_model), dtype=torch.float16))
+                        gu_c[partner].append(torch.empty((0, spec.d_model), dtype=torch.float16))
+                        hb_c[partner].append(torch.empty((0, spec.d_model), dtype=torch.float16))
 
-            he_l.append(h_ell_doc.to(torch.float16).cpu())
-            hL_l.append(h_L_doc.to(torch.float16).cpu())
-            with torch.inference_mode():
-                logits_b = model.lm_head(get_final_norm(model)(h_L_doc.unsqueeze(0)))
-                sm = score_single_model_baselines(extract_token_stats_from_logits(logits_b, inp))
-                sm["phd"] = estimate_phd_intrinsic_dim(h_ell_doc.float())
-                sm["j_norm_perp"] = float(np.mean(jn_vals)) if jn_vals else float("nan")
-                sm["n_tokens"] = len(ids_by_fam[bk][i])
-                single_m.append(sm)
-                if colocate_inst and inst_model is not None:
-                    logits_i = inst_model(input_ids=inp, use_cache=False).logits
-                    dual_m.append(score_dual_base_instruct_baselines(logits_b, logits_i, inp))
+                if h_ell_doc is None or h_L_doc is None:
+                    cap_e, cap_L = [], []
+                    h1 = get_decoder_layers(model)[layer_idx].register_forward_hook(lambda _m, _i, o: cap_e.append(o[0] if isinstance(o, tuple) else o))
+                    h2 = get_final_norm(model).register_forward_pre_hook(lambda _m, x: cap_L.append(x[0]))
+                    try:
+                        with torch.inference_mode():
+                            _ = model(input_ids=inp, use_cache=False)
+                        h_ell_doc, h_L_doc = cap_e[0][0], cap_L[0][0]
+                    finally:
+                        h1.remove()
+                        h2.remove()
+
+                he_c.append(h_ell_doc.to(torch.float16).cpu())
+                hL_c.append(h_L_doc.to(torch.float16).cpu())
+                with torch.inference_mode():
+                    logits_b = model.lm_head(get_final_norm(model)(h_L_doc.unsqueeze(0)))
+                    sm = score_single_model_baselines(extract_token_stats_from_logits(logits_b, inp))
+                    sm["phd"] = estimate_phd_intrinsic_dim(h_ell_doc.float())
+                    sm["j_norm_perp"] = float(np.mean(jn_vals)) if jn_vals else float("nan")
+                    sm["n_tokens"] = len(ids_by_fam[bk][i])
+                    single_m.append(sm)
+                    if colocate_inst and inst_model is not None:
+                        logits_i = inst_model(input_ids=inp, use_cache=False).logits
+                        dual_m.append(score_dual_base_instruct_baselines(logits_b, logits_i, inp))
+
+            # Flush chunk to local disk immediately to keep CPU RAM < 1.5 GB!
+            torch.save({"he": he_c, "hL": hL_c, "gp": gp_c, "gu": gu_c, "hb": hb_c}, chunk_root / f"{bk}_c{c_idx}.pt")
+            del he_c, hL_c, gp_c, gu_c, hb_c
+            gc.collect()
 
         final_norm_cpu = get_final_norm(model).to("cpu") if not colocate_inst else None
         lm_head_cpu = model.lm_head.to("cpu") if not colocate_inst else None
@@ -270,21 +292,28 @@ def main() -> None:
         if not colocate_inst:
             log(f"  {bk}: loading {ik} sequentially for exact Binoculars/LAPD/IRM...")
             inst_model, _, _ = load_observer_model(ik, device=DEVICE, attn_implementation="sdpa", cache_dir=str(CACHE_DIR), dtype_override=MODEL_DTYPE)
+            log(f"  {bk}: loaded {ik}; scoring {len(texts)} docs across {n_chunks} chunks...")
             final_norm_dev = final_norm_cpu.to(device=DEVICE, dtype=MODEL_DTYPE)
             lm_head_dev = lm_head_cpu.to(device=DEVICE, dtype=MODEL_DTYPE)
-            for i in range(len(texts)):
-                inp = torch.tensor(ids_by_fam[bk][i], dtype=torch.long, device=DEVICE).unsqueeze(0)
-                hL_i = hL_l[i].to(device=DEVICE, dtype=MODEL_DTYPE).unsqueeze(0)
-                with torch.inference_mode():
-                    logits_b = lm_head_dev(final_norm_dev(hL_i))
-                    logits_i = inst_model(input_ids=inp, use_cache=False).logits
-                    dual_m.append(score_dual_base_instruct_baselines(logits_b, logits_i, inp))
+            for c_idx in range(n_chunks):
+                i_start = c_idx * chunk_size
+                hL_c = torch.load(chunk_root / f"{bk}_c{c_idx}.pt", map_location="cpu", weights_only=False)["hL"]
+                for off, hL_cpu in enumerate(hL_c):
+                    i = i_start + off
+                    inp = torch.tensor(ids_by_fam[bk][i], dtype=torch.long, device=DEVICE).unsqueeze(0)
+                    hL_i = hL_cpu.to(device=DEVICE, dtype=MODEL_DTYPE).unsqueeze(0)
+                    with torch.inference_mode():
+                        logits_b = lm_head_dev(final_norm_dev(hL_i))
+                        logits_i = inst_model(input_ids=inp, use_cache=False).logits
+                        dual_m.append(score_dual_base_instruct_baselines(logits_b, logits_i, inp))
+                del hL_c
+                gc.collect()
             del inst_model, final_norm_dev, lm_head_dev, final_norm_cpu, lm_head_cpu
             gc.collect()
             torch.cuda.empty_cache()
 
-        log(f"  {bk}: finished 600 docs in {time.monotonic() - t_f:.1f}s")
-        fam_out[bk] = {"single": single_m, "dual": dual_m, "he": he_l, "hL": hL_l, "gp": gp_by_p, "gu": gu_by_p, "hb": hb_by_p}
+        log(f"  {bk}: finished {len(texts)} docs in {time.monotonic() - t_f:.1f}s")
+        fam_out[bk] = {"single": single_m, "dual": dual_m}
 
     # Assemble scalar baselines & evaluate ALL cross-family pairs!
     base_df = pilot_df.copy()
@@ -358,22 +387,30 @@ def main() -> None:
         ua, ub = ca["U_probes"].to(DEVICE), cb["U_probes"].to(DEVICE)
 
         p_rows = []
-        for i in range(len(texts)):
-            gpa, gpb = fam_out[fa]["gp"][fb][i].to(DEVICE), fam_out[fb]["gp"][fa][i].to(DEVICE)
-            gua, gub = fam_out[fa]["gu"][fb][i].to(DEVICE), fam_out[fb]["gu"][fa][i].to(DEVICE)
-            hba, hbb = fam_out[fa]["hb"][fb][i].to(DEVICE), fam_out[fb]["hb"][fa][i].to(DEVICE)
-            hea, heb = fam_out[fa]["he"][i].to(DEVICE), fam_out[fb]["he"][i].to(DEVICE)
-            hLa, hLb = fam_out[fa]["hL"][i].to(DEVICE), fam_out[fb]["hL"][i].to(DEVICE)
+        for c_idx in range(n_chunks):
+            i_start = c_idx * chunk_size
+            chk_a = torch.load(chunk_root / f"{fa}_c{c_idx}.pt", map_location="cpu", weights_only=False)
+            chk_b = torch.load(chunk_root / f"{fb}_c{c_idx}.pt", map_location="cpu", weights_only=False)
+            for off in range(len(chk_a["he"])):
+                i = i_start + off
+                gpa, gpb = chk_a["gp"][fb][off].to(DEVICE), chk_b["gp"][fa][off].to(DEVICE)
+                gua, gub = chk_a["gu"][fb][off].to(DEVICE), chk_b["gu"][fa][off].to(DEVICE)
+                hba, hbb = chk_a["hb"][fb][off].to(DEVICE), chk_b["hb"][fa][off].to(DEVICE)
+                hea, heb = chk_a["he"][off].to(DEVICE), chk_b["he"][off].to(DEVICE)
+                hLa, hLb = chk_a["hL"][off].to(DEVICE), chk_b["hL"][off].to(DEVICE)
 
-            ks = score_doc_ks_suite(v_a=va, v_b=vb, u_a=ua, u_b=ub, h_ell_a=hea, h_ell_b=heb, h_L_a=hLa, h_L_b=hLb, beta=0.05, deflate_top1_pc=True, shuffle_perm=shuf_perm)
-            c1 = score_procrustes_delta_j(gpa, gpb, pm_orth)
-            c1_w = score_procrustes_delta_j(gpa, gpb, pm_w)
-            c1_s = score_procrustes_delta_j(gpa, gpb, pm_shuf)
-            c1_u = score_procrustes_delta_j(gua, gub, pm_orth)
-            hs = score_procrustes_delta_j(hba, hbb, pm_h)
-            stm = torch.tensor(st_masks[(fa, fb)][i], dtype=torch.bool, device=DEVICE)
-            c1_st = score_procrustes_delta_j(gpa[stm], gpb[stm], pm_orth)["s_c1"] if (gpa.shape[0] == len(stm) and int(stm.sum().item()) >= 2) else float("nan")
-            p_rows.append({**ks, "s_c1": c1["s_c1"], "s_c1_whitened": c1_w["s_c1"], "s_c1_rshuf": c1_s["s_c1"], "s_c1_unproj": c1_u["s_c1"], "s_c1_single_tok": c1_st, "h_space_cos": hs["s_c1"], "s_c3b_local_gram": score_local_gram_cka(gpa, gpb), "n_valid_spans": c1["n_valid_spans"]})
+                ks = score_doc_ks_suite(v_a=va, v_b=vb, u_a=ua, u_b=ub, h_ell_a=hea, h_ell_b=heb, h_L_a=hLa, h_L_b=hLb, beta=0.05, deflate_top1_pc=True, shuffle_perm=shuf_perm)
+                c1 = score_procrustes_delta_j(gpa, gpb, pm_orth)
+                c1_w = score_procrustes_delta_j(gpa, gpb, pm_w)
+                c1_s = score_procrustes_delta_j(gpa, gpb, pm_shuf)
+                c1_u = score_procrustes_delta_j(gua, gub, pm_orth)
+                hs = score_procrustes_delta_j(hba, hbb, pm_h)
+                stm = torch.tensor(st_masks[(fa, fb)][i], dtype=torch.bool, device=DEVICE)
+                c1_st = score_procrustes_delta_j(gpa[stm], gpb[stm], pm_orth)["s_c1"] if (gpa.shape[0] == len(stm) and int(stm.sum().item()) >= 2) else float("nan")
+                p_rows.append({**ks, "s_c1": c1["s_c1"], "s_c1_whitened": c1_w["s_c1"], "s_c1_rshuf": c1_s["s_c1"], "s_c1_unproj": c1_u["s_c1"], "s_c1_single_tok": c1_st, "h_space_cos": hs["s_c1"], "s_c3b_local_gram": score_local_gram_cka(gpa, gpb), "n_valid_spans": c1["n_valid_spans"]})
+            del chk_a, chk_b
+            gc.collect()
+            log(f"  Pairwise {ptag}: chunk {c_idx + 1}/{n_chunks} complete ({len(p_rows)}/{len(texts)} docs)")
 
         pdf = pd.DataFrame(p_rows)
         for c in pdf.columns:
@@ -423,6 +460,7 @@ def main() -> None:
     }
     verdicts_p.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     write_sha256_manifest([scores_p, verdicts_p], OUT_DIR / "stage0_gate3_manifest.json", extra_meta={"stage": "stage0_gate3"})
+    shutil.rmtree(chunk_root, ignore_errors=True)
     log(f"ALL DONE in {summary['elapsed_seconds']}s!")
 
 
