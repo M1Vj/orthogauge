@@ -130,8 +130,8 @@ def extract_exact_jacobian(
                             )[0]  # [C, B, T, d]
                             j_accum[c_start:c_end] += grads.to(torch.float64).sum(dim=(1, 2))
                             continue
-                        except RuntimeError:
-                            # Fallback if a specific model op lacks vmap support
+                        except RuntimeError as exc:
+                            print(f"[jacobian] is_grads_batched fallback ({type(exc).__name__}: {str(exc)[:120]})", flush=True)
                             use_batched_grads = False
                     for r in range(c_start, c_end):
                         g_r = torch.autograd.grad(
@@ -141,6 +141,8 @@ def extract_exact_jacobian(
                         )[0]  # [B, T, d]
                         j_accum[r] += g_r.to(torch.float64).sum(dim=(0, 1))
                 total_positions += bsz * seq_len
+                if (mb_start // microbatch_size) % 4 == 0:
+                    print(f"[jacobian] mb={mb_start + bsz}/{len(input_ids_list)} batched={use_batched_grads}", flush=True)
         finally:
             h1.remove()
             h2.remove()

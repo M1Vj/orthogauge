@@ -138,8 +138,18 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         d_model=2048,
         num_layers=24,
         norm_type="rmsnorm",
-        layer_53=13,
-        layer_87=21,
+        layer_53=12,
+        layer_87=20,
+    ),
+    "smollm2_1p7b_inst": ModelSpec(
+        key="smollm2_1p7b_inst",
+        repo_id="HuggingFaceTB/SmolLM2-1.7B-Instruct",
+        revision="31b70e2e869a7173562077fd711b654946d38674",
+        d_model=2048,
+        num_layers=24,
+        norm_type="rmsnorm",
+        layer_53=12,
+        layer_87=20,
     ),
     "qwen25_3b": ModelSpec(
         key="qwen25_3b",
@@ -150,6 +160,37 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         norm_type="rmsnorm",
         layer_53=19,
         layer_87=31,
+    ),
+    "qwen25_3b_inst": ModelSpec(
+        key="qwen25_3b_inst",
+        repo_id="Qwen/Qwen2.5-3B-Instruct",
+        revision="aa8e72537993ba99e69dfaafa59ed015b17504d1",
+        d_model=2048,
+        num_layers=36,
+        norm_type="rmsnorm",
+        layer_53=19,
+        layer_87=31,
+    ),
+    "olmo2_1b": ModelSpec(
+        key="olmo2_1b",
+        repo_id="allenai/OLMo-2-0425-1B",
+        revision="a1847dff35000b4271fa70afc5db10fd29fedbdf",
+        d_model=2048,
+        num_layers=16,
+        norm_type="rmsnorm",
+        layer_53=8,
+        layer_87=13,
+    ),
+    "olmo2_1b_inst": ModelSpec(
+        key="olmo2_1b_inst",
+        repo_id="allenai/OLMo-2-0425-1B-Instruct",
+        revision="48d788eca847d4d7548f375ad03d3c9312f6139e",
+        d_model=2048,
+        num_layers=16,
+        norm_type="rmsnorm",
+        layer_53=8,
+        layer_87=13,
+        force_use_cache_false=True,
     ),
     "deepseek_r1_distill_qwen7b": ModelSpec(
         key="deepseek_r1_distill_qwen7b",
@@ -245,6 +286,7 @@ def load_observer_model(
     device: str | torch.device = "cuda",
     attn_implementation: Optional[str] = None,
     cache_dir: Optional[str] = None,
+    dtype_override: Optional[torch.dtype] = None,
 ) -> Tuple[Any, Any, ModelSpec]:
     """Load a pinned observer model and fast tokenizer with all P1-3 loader guards."""
     from huggingface_hub import snapshot_download
@@ -256,7 +298,7 @@ def load_observer_model(
     local_path: str = spec.repo_id
     load_kwargs: dict[str, Any] = {
         "revision": spec.revision,
-        "torch_dtype": spec.dtype,
+        "torch_dtype": dtype_override if dtype_override is not None else spec.dtype,
         "low_cpu_mem_usage": True,
     }
     if cache_dir is not None:

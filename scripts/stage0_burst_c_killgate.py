@@ -98,15 +98,19 @@ def run_family_pass(
     h_L_list = []
     base_logits_cache_stats = []  # store only needed scalars; recompute dual inside inst pass!
 
-    # Wait: to compute exact Binoculars/LAPD/IRM without storing [T, V] logits across 600 docs in RAM,
-    # we can hold Base + Inst simultaneously on 80 GB A100/H100 (14 + 14 = 28 GB!) OR run dual in a fast loop!
-    # Holding Base (14 GB) + Inst (14 GB) = 28 GB fits EASILY on 80 GB A100/H100 with 50 GB free!
-    log(f"Loading INSTRUCT {MODEL_REGISTRY[inst_key].repo_id} on {DEVICE} alongside BASE (28 GB / 80 GB)...")
-    inst_model, _, _ = load_observer_model(
-        inst_key, device=DEVICE, attn_implementation="sdpa", cache_dir=str(CACHE_DIR)
-    )
+    vram_gb = (torch.cuda.get_device_properties(0).total_memory / (1024**3)) if torch.cuda.is_available() else 0.0
+    colocate_inst = vram_gb >= 60.0
+    inst_model = None
+    if colocate_inst:
+        log(f"VRAM={vram_gb:.1f}GB >= 60GB: loading INSTRUCT {MODEL_REGISTRY[inst_key].repo_id} alongside BASE...")
+        inst_model, _, _ = load_observer_model(
+            inst_key, device=DEVICE, attn_implementation="sdpa", cache_dir=str(CACHE_DIR)
+        )
+    else:
+        log(f"VRAM={vram_gb:.1f}GB < 60GB: running sequential BASE then INSTRUCT pass (14 GB peak VRAM)...")
 
     dual_metrics = []
+    cached_base_hL_normed = [] if not colocate_inst else None
     for i in range(n_docs):
         if i % 100 == 0:
             log(f"  {base_key}: scoring doc {i}/{n_docs}...")
@@ -143,7 +147,6 @@ def run_family_pass(
         # 2. Fast inference logits reusing pre-norm h_L (saves a full 7B base forward pass!)
         with torch.inference_mode():
             logits_b = model.lm_head(get_final_norm(model)(h_L.unsqueeze(0)))
-            logits_i = inst_model(input_ids=inp, use_cache=False).logits
             tok_stats = extract_token_stats_from_logits(logits_b, inp)
             sm = score_single_model_baselines(tok_stats)
             sm["phd"] = estimate_phd_intrinsic_dim(h_ell.float())
@@ -151,12 +154,41 @@ def run_family_pass(
             sm["j_norm_raw"] = j_raw_norm
             sm["n_tokens"] = len(ids_list)
             single_metrics.append(sm)
-            dm = score_dual_base_instruct_baselines(logits_b, logits_i, inp)
-            dual_metrics.append(dm)
+            if colocate_inst and inst_model is not None:
+                logits_i = inst_model(input_ids=inp, use_cache=False).logits
+                dual_metrics.append(score_dual_base_instruct_baselines(logits_b, logits_i, inp))
+            else:
+                # Save only base log-probs & top-k / mean stats? Actually save base tok_lp & probs summary on CPU?
+                # Better: store compact base nll & entropy; compute exact dual in inst pass via CPU-saved base hidden?
+                # Wait: base lm_head weight + h_L is small; we can recompute logits_b? No, save base_tok_lp and run inst pass!
+                cached_base_hL_normed.append(tok_stats["tok_lp"].clone())
 
-    del model, inst_model, w_u, norm_w, j_ell
+    final_norm_cpu = get_final_norm(model).to("cpu") if not colocate_inst else None
+    lm_head_cpu = model.lm_head.to("cpu") if not colocate_inst else None
+    del model, w_u, norm_w, j_ell
+    if inst_model is not None:
+        del inst_model
     gc.collect()
     torch.cuda.empty_cache()
+
+    if not colocate_inst:
+        log(f"Loading INSTRUCT {MODEL_REGISTRY[inst_key].repo_id} sequentially for exact Binoculars/LAPD/IRM...")
+        inst_model, _, _ = load_observer_model(
+            inst_key, device=DEVICE, attn_implementation="sdpa", cache_dir=str(CACHE_DIR)
+        )
+        # Recompute exact base logits on-the-fly from cached h_L using exact base final_norm + lm_head (~0.5 GB VRAM!)
+        final_norm_dev = final_norm_cpu.to(device=DEVICE, dtype=torch.bfloat16)
+        lm_head_dev = lm_head_cpu.to(device=DEVICE, dtype=torch.bfloat16)
+        for i in range(n_docs):
+            inp = torch.tensor(input_ids_per_doc[i], dtype=torch.long, device=DEVICE).unsqueeze(0)
+            hL_i = h_L_list[i].to(device=DEVICE, dtype=torch.bfloat16).unsqueeze(0)
+            with torch.inference_mode():
+                logits_b = lm_head_dev(final_norm_dev(hL_i))
+                logits_i = inst_model(input_ids=inp, use_cache=False).logits
+                dual_metrics.append(score_dual_base_instruct_baselines(logits_b, logits_i, inp))
+        del inst_model, final_norm_dev, lm_head_dev, final_norm_cpu, lm_head_cpu
+        gc.collect()
+        torch.cuda.empty_cache()
 
     return {
         "single": single_metrics,

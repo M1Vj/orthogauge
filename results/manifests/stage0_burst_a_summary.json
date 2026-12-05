@@ -1,0 +1,70 @@
+{
+  "spine_total": 5972,
+  "spine_by_corpus": {
+    "detectrl_x": 2000,
+    "mage": 1000,
+    "raid": 972,
+    "wi_locness": 700,
+    "ellipse": 700,
+    "persuade2": 600
+  },
+  "pilot_total": 600,
+  "pilot_by_split": {
+    "gate": 401,
+    "dev": 199
+  },
+  "pilot_by_stratum": {
+    "native_human": 200,
+    "esl_human": 100,
+    "clean_ai": 100,
+    "paraphrase_ai": 100,
+    "frontier_chat_ai": 100
+  },
+  "wikitext_passages": 256,
+  "vocab_counts": {
+    "qwen_olmo": 24047,
+    "qwen_mistral": 9340,
+    "olmo_mistral": 9339,
+    "all3": 9339,
+    "smollm_qwen3b": 16806
+  },
+  "span_checks": [
+    {
+      "n_spans": 17,
+      "n_tok_q": 18,
+      "n_tok_o": 18
+    },
+    {
+      "n_spans": 14,
+      "n_tok_q": 15,
+      "n_tok_o": 15
+    }
+  ],
+  "elapsed_seconds": 1384.61,
+  "raid_domains": [
+    "abstracts",
+    "books",
+    "news",
+    "recipes",
+    "reddit",
+    "reviews",
+    "wiki"
+  ],
+  "raid_models": [
+    "chatgpt",
+    "cohere",
+    "cohere-chat",
+    "gpt2",
+    "gpt3",
+    "gpt4",
+    "llama-chat",
+    "mistral",
+    "mistral-chat",
+    "mpt",
+    "mpt-chat"
+  ],
+  "pilot_by_label": {
+    "0": 300,
+    "1": 300
+  }
+}

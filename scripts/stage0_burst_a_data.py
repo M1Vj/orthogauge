@@ -18,11 +18,14 @@ import sys
 import time
 import urllib.request
 
-# Ensure orthogauge src is importable on Colab
-REMOTE_ROOT = Path("/content/orthogauge")
+# Ensure orthogauge src is importable locally or on Colab
+REMOTE_ROOT = Path(os.environ.get("ORTHOGAUGE_ROOT", "/content/orthogauge"))
 SRC_DIR = REMOTE_ROOT / "src"
-if str(SRC_DIR) not in sys.path:
+if SRC_DIR.is_dir() and str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
+LOCAL_SRC = Path(__file__).resolve().parent.parent / "src"
+if LOCAL_SRC.is_dir() and str(LOCAL_SRC) not in sys.path:
+    sys.path.insert(0, str(LOCAL_SRC))
 
 # Install lightweight streaming helper if missing on Colab
 try:
@@ -52,8 +55,8 @@ from orthogauge.vocab import build_shared_vocab_split, extract_leading_space_sin
 
 T0 = time.monotonic()
 GUARD_SEC = 2100.0
-OUT_DIR = REMOTE_ROOT / "outputs" / "stage0_a"
-CACHE_DIR = Path("/content/hf_cache")
+OUT_DIR = Path(os.environ.get("ORTHOGAUGE_OUT_DIR", str(REMOTE_ROOT / "outputs" / "stage0_a")))
+CACHE_DIR = Path(os.environ.get("ORTHOGAUGE_CACHE_DIR", "/content/hf_cache"))
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -65,10 +68,10 @@ def log(msg: str) -> None:
 
 
 def build_vocab_and_span_sanity() -> dict:
-    log("Loading pinned fast tokenizers for Qwen2.5-7B, OLMo-2-1124-7B, Mistral-7B-v0.3...")
+    log("Loading pinned fast tokenizers for 7B triangle + small scaling pair (SmolLM2-1.7B, Qwen2.5-3B)...")
     toks = {}
     vocabs = {}
-    for key in ("qwen25_7b", "olmo2_7b", "mistral_7b"):
+    for key in ("qwen25_7b", "olmo2_7b", "mistral_7b", "smollm2_1p7b", "qwen25_3b"):
         spec = MODEL_REGISTRY[key]
         tok = AutoTokenizer.from_pretrained(spec.repo_id, revision=spec.revision, use_fast=True, cache_dir=str(CACHE_DIR))
         toks[key] = tok
@@ -79,17 +82,38 @@ def build_vocab_and_span_sanity() -> dict:
     inter_qm = len(single_sets["qwen25_7b"] & single_sets["mistral_7b"])
     inter_om = len(single_sets["olmo2_7b"] & single_sets["mistral_7b"])
     inter_all = len(single_sets["qwen25_7b"] & single_sets["olmo2_7b"] & single_sets["mistral_7b"])
-    log(f"Shared single-token vocab counts: Q&O={inter_qo}, Q&M={inter_qm}, O&M={inter_om}, ALL3={inter_all}")
+    inter_small = len(single_sets["smollm2_1p7b"] & single_sets["qwen25_3b"])
+    log(f"Shared single-token vocab counts: Q&O={inter_qo}, Q&M={inter_qm}, O&M={inter_om}, ALL3={inter_all}, Smol&Q3B={inter_small}")
 
-    split = build_shared_vocab_split(vocabs, n_anchors=6000, n_val=1000, n_probes=512, seed=SEED)
+    split = build_shared_vocab_split(
+        {k: vocabs[k] for k in ("qwen25_7b", "olmo2_7b", "mistral_7b")},
+        n_anchors=6000, n_val=1000, n_probes=512, seed=SEED,
+    )
     vocab_payload = {
-        "counts": {"qwen_olmo": inter_qo, "qwen_mistral": inter_qm, "olmo_mistral": inter_om, "all3": inter_all},
+        "counts": {"qwen_olmo": inter_qo, "qwen_mistral": inter_qm, "olmo_mistral": inter_om, "all3": inter_all, "smollm_qwen3b": inter_small},
         "anchors": split.anchors,
         "val_words": split.val_words,
         "probes": split.probes,
         "token_ids": split.token_ids,
     }
     (OUT_DIR / "vocab_split.json").write_text(json.dumps(vocab_payload), encoding="utf-8")
+
+    # Small-model scaling pair vocab split (for T4 high-mem verification & scaling sweep)
+    small_split = build_shared_vocab_split(
+        {k: vocabs[k] for k in ("smollm2_1p7b", "qwen25_3b")},
+        n_anchors=min(6000, max(2000, inter_small - 1600)),
+        n_val=1000,
+        n_probes=512,
+        seed=SEED,
+    )
+    small_vocab_payload = {
+        "counts": {"smollm_qwen3b": inter_small},
+        "anchors": small_split.anchors,
+        "val_words": small_split.val_words,
+        "probes": small_split.probes,
+        "token_ids": small_split.token_ids,
+    }
+    (OUT_DIR / "vocab_split_small.json").write_text(json.dumps(small_vocab_payload), encoding="utf-8")
 
     # Verify synchronized character spans on real tokenizers
     sample_texts = [
@@ -321,7 +345,7 @@ def build_esl_slice() -> pd.DataFrame:
             ell_zip,
         )
     df_ell = load_ellipse_zip(ell_zip, password=b"ellipse_test")
-    text_col = next((c for c in df_ell.columns if "text" in c.lower()), df_ell.columns[1])
+    text_col = "full_text" if "full_text" in df_ell.columns else next((c for c in df_ell.columns if "full_text" in c.lower() or c.lower() == "text"), df_ell.columns[1])
     score_col = next((c for c in df_ell.columns if "overall" in c.lower()), None)
     rng = np.random.default_rng(SEED + 1)
     ell_cands = []
@@ -352,8 +376,8 @@ def build_esl_slice() -> pd.DataFrame:
     # 3. PERSUADE 2.0 (600 matched ELL vs Native student essays)
     ds_p = load_dataset("nlpatunt/D_persuade_2", split="train", cache_dir=str(CACHE_DIR))
     p_df = ds_p.to_pandas()
-    p_text_col = next((c for c in p_df.columns if "text" in c.lower() or "essay" in c.lower()), p_df.columns[0])
-    ell_col = next((c for c in p_df.columns if "ell" in c.lower()), None)
+    p_text_col = "full_text" if "full_text" in p_df.columns else next((c for c in p_df.columns if "full_text" in c.lower() or c.lower() == "text"), p_df.columns[1])
+    ell_col = "ell_status" if "ell_status" in p_df.columns else next((c for c in p_df.columns if "ell" in c.lower()), None)
     p_ell, p_nat = [], []
     for idx, r in p_df.iterrows():
         t = canonicalize_text(str(r[p_text_col]))
@@ -532,6 +556,7 @@ def main() -> None:
     write_sha256_manifest(
         [
             OUT_DIR / "vocab_split.json",
+            OUT_DIR / "vocab_split_small.json",
             OUT_DIR / "wikitext103_passages.json",
             spine_path,
             pilot_path,

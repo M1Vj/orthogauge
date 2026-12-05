@@ -1,0 +1,12 @@
+{
+  "files": [
+    {
+      "bytes": 2321,
+      "path": "small3_triangle_alignment.json",
+      "sha256": "24c0039237cf764042c694222fd368510a5d020b50b1be374a4449cc1ef2466c"
+    }
+  ],
+  "metadata": {
+    "stage": "small3_triangle_alignment"
+  }
+}

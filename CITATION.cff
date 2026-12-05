@@ -2,10 +2,16 @@ cff-version: 1.2.0
 message: "If you use ORTHOGAUGE in your research, please cite it using these metadata."
 type: software
 title: "ORTHOGAUGE: Zero-Shot Cross-Family Jacobian-Space AI Text Detection via Procrustes-Aligned Tangent Geometry"
-version: 1.1.0
-date-released: 2026-12-04
+abstract: >-
+  Zero-shot, training-free cross-family AI text detection extending the Platonic
+  Representation Hypothesis in Jacobian-Space via single-pass causal KV-detached
+  span pullbacks, Procrustes-aligned tangent geometry, and mechanistic confound
+  audits.
+version: "1.1.0"
+date-released: "2026-12-04"
 license: MIT
 repository-code: "https://github.com/M1Vj/orthogauge"
+url: "https://github.com/M1Vj/orthogauge"
 authors:
   - family-names: "Mabansag"
     given-names: "Vj"

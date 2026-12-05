@@ -120,24 +120,58 @@ def verify_real_model_vjp(
 
     fp32_errs = []
     if run_fp32_suffix_check:
-        # Cast model to float32 cleanly on H100 (80 GB easily holds 1 7B model in fp32 ~28 GB!)
-        model.float()
-        w_u32 = get_lm_head_weight(model).detach()
-        norm_w32 = get_final_norm(model).weight.detach()
-        u_fn32 = lambda tids: compute_effective_readout_vectors(w_u32, norm_w32, norm_type=norm_type, token_ids=tids)
-        for txt in texts[:4]:
-            ids_a, off_a = tokenize_with_offsets(tokenizer, txt, max_length=96)
-            ids_b, off_b = tokenize_with_offsets(other_tokenizer, txt, max_length=96)
-            spans = build_synchronized_spans(off_a, off_b)
-            if len(spans) < 5:
-                continue
-            sub_spans = [s.tokens_a for s in spans[:10]]
-            inp = torch.tensor(ids_a, dtype=torch.long, device=DEVICE).unsqueeze(0)
-            g_single, _, _ = compute_span_pullbacks_single_pass(model, inp, sub_spans, u_fn32, layer_idx)
-            g_brute = compute_span_pullbacks_bruteforce(model, inp, sub_spans, u_fn32, layer_idx)
-            rel = float((g_single.double() - g_brute.double()).norm().item() / max(g_brute.double().norm().item(), 1e-12))
-            fp32_errs.append(rel)
-        model.to(torch.bfloat16)
+        vram_gb = (torch.cuda.get_device_properties(0).total_memory / (1024**3)) if torch.cuda.is_available() else 0.0
+        if vram_gb >= 36.0:
+            # Cast whole model to fp32 on >=40GB A100/H100/G4
+            model.float()
+            w_u32 = get_lm_head_weight(model).detach()
+            norm_w32 = get_final_norm(model).weight.detach()
+            u_fn32 = lambda tids: compute_effective_readout_vectors(w_u32, norm_w32, norm_type=norm_type, token_ids=tids)
+            for txt in texts[:4]:
+                ids_a, off_a = tokenize_with_offsets(tokenizer, txt, max_length=96)
+                _, off_b = tokenize_with_offsets(other_tokenizer, txt, max_length=96)
+                spans = build_synchronized_spans(off_a, off_b)
+                if len(spans) < 5:
+                    continue
+                sub_spans = [s.tokens_a for s in spans[:10]]
+                inp = torch.tensor(ids_a, dtype=torch.long, device=DEVICE).unsqueeze(0)
+                g_single, _, _ = compute_span_pullbacks_single_pass(model, inp, sub_spans, u_fn32, layer_idx)
+                g_brute = compute_span_pullbacks_bruteforce(model, inp, sub_spans, u_fn32, layer_idx)
+                rel = float((g_single.double() - g_brute.double()).norm().item() / max(g_brute.double().norm().item(), 1e-12))
+                fp32_errs.append(rel)
+            model.to(torch.bfloat16)
+        else:
+            # On 24 GB L4: cast only suffix layers (layer_idx+1..L-1) + final_norm to fp32 to stay <20 GB VRAM!
+            layers = get_decoder_layers(model)
+            final_norm = get_final_norm(model)
+            base_dtype = next(model.parameters()).dtype
+            for l_i in range(layer_idx + 1, len(layers)):
+                layers[l_i].float()
+            final_norm.float()
+            w_u32 = get_lm_head_weight(model).detach().float()
+            norm_w32 = final_norm.weight.detach().float()
+            u_fn32 = lambda tids: compute_effective_readout_vectors(w_u32, norm_w32, norm_type=norm_type, token_ids=tids)
+            h_cast = layers[layer_idx].register_forward_hook(lambda _m, _i, o: (o[0].float(), *o[1:]) if isinstance(o, tuple) else o.float())
+            h_lm = model.lm_head.register_forward_pre_hook(lambda _m, x: (x[0].to(base_dtype), *x[1:]))
+            try:
+                for txt in texts[:3]:
+                    ids_a, off_a = tokenize_with_offsets(tokenizer, txt, max_length=64)
+                    _, off_b = tokenize_with_offsets(other_tokenizer, txt, max_length=64)
+                    spans = build_synchronized_spans(off_a, off_b)
+                    if len(spans) < 4:
+                        continue
+                    sub_spans = [s.tokens_a for s in spans[:8]]
+                    inp = torch.tensor(ids_a, dtype=torch.long, device=DEVICE).unsqueeze(0)
+                    g_single, _, _ = compute_span_pullbacks_single_pass(model, inp, sub_spans, u_fn32, layer_idx)
+                    g_brute = compute_span_pullbacks_bruteforce(model, inp, sub_spans, u_fn32, layer_idx)
+                    rel = float((g_single.double() - g_brute.double()).norm().item() / max(g_brute.double().norm().item(), 1e-12))
+                    fp32_errs.append(rel)
+            finally:
+                h_cast.remove()
+                h_lm.remove()
+                for l_i in range(layer_idx + 1, len(layers)):
+                    layers[l_i].to(base_dtype)
+                final_norm.to(base_dtype)
 
     return {
         "bf16_max_rel_err": float(max(bf16_errs)) if bf16_errs else float("nan"),
@@ -159,9 +193,9 @@ def _cosine_kernel_rows(mat: torch.Tensor) -> np.ndarray:
 def main() -> None:
     register_orthogauge_attention()
     vocab_data = json.loads((IN_DIR / "vocab_split.json").read_text(encoding="utf-8"))
-    passages_txt = json.loads((IN_DIR / "wikitext103_passages.json").read_text(encoding="utf-8"))[:128]
-    pilot_df = pd.read_parquet(IN_DIR / "stage0_pilot_600.parquet")
-    sample_texts = pilot_df["text"].head(12).tolist()
+    passages_all = json.loads((IN_DIR / "wikitext103_passages.json").read_text(encoding="utf-8"))
+    passages_txt = passages_all[:128]
+    sample_texts = passages_all[128:142]
 
     anchors = vocab_data["anchors"]
     val_words = vocab_data["val_words"]
@@ -195,15 +229,18 @@ def main() -> None:
             ids = tokenizer(ptxt, add_special_tokens=False, truncation=True, max_length=128)["input_ids"]
             if len(ids) == 128:
                 pass_ids.append(torch.tensor(ids, dtype=torch.long))
-        log(f"  {key}: {len(pass_ids)} exact 128-token passages ready; extracting J_ell at layer {spec.layer_87} (87%)...")
+        vram_gb = (torch.cuda.get_device_properties(0).total_memory / (1024**3)) if torch.cuda.is_available() else 0.0
+        mb_sz = 16 if vram_gb >= 36.0 else 8
+        c_chunk = 64 if vram_gb >= 36.0 else 32
+        log(f"  {key}: {len(pass_ids)} exact 128-token passages ready; extracting J_ell at layer {spec.layer_87} (87%, vram={vram_gb:.1f}GB, mb={mb_sz}, chunk={c_chunk})...")
 
         t_j = time.monotonic()
         j_ell = extract_exact_jacobian(
             model,
             pass_ids,
             layer_idx=spec.layer_87,
-            microbatch_size=16,
-            cotangent_chunk=64,
+            microbatch_size=mb_sz,
+            cotangent_chunk=c_chunk,
             use_batched_grads=True,
             device=DEVICE,
         ).cpu()

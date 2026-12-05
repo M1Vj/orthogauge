@@ -25,7 +25,7 @@ PATTERNS = [
     ("openai_key", re.compile(r"sk-[A-Za-z0-9]{20,}")),
     ("slack_token", re.compile(r"xox[baprs]-[0-9A-Za-z\-]{10,}")),
     ("jwt", re.compile(r"eyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}")),
-    ("email_address", re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")),
+    ("email_address", re.compile(r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9][A-Za-z0-9._%+\-]*@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")),
     ("local_home_path", re.compile(r"/Users/[A-Za-z0-9._\-]+/")),
     ("oauth_token_field", re.compile(r"(?:access_token|refresh_token|client_secret)\s*[:=]\s*['\"][A-Za-z0-9._\-/+=]{12,}")),
 ]
@@ -70,10 +70,16 @@ def main() -> int:
         text=True,
         errors="ignore",
     )
-    # Exclude git's own Author/Committer headers (scan commit messages & diff lines)
-    filtered_log = "\n".join(
-        ln for ln in git_log.splitlines() if not ln.startswith(("Author:", "Commit:", "AuthorDate:", "CommitDate:"))
-    )
+    # Exclude git's own Author/Committer headers and strip leading unified-diff +/- prefixes
+    # so Python @decorators (e.g. +@pytest.mark.parametrize) are not misparsed as emails
+    filtered_lines = []
+    for ln in git_log.splitlines():
+        if ln.startswith(("Author:", "Commit:", "AuthorDate:", "CommitDate:")):
+            continue
+        if ln.startswith(("+", "-")) and not ln.startswith(("+++", "---")):
+            ln = ln[1:]
+        filtered_lines.append(ln)
+    filtered_log = "\n".join(filtered_lines)
     findings.extend(scan_text("git-history", filtered_log))
 
     if findings:
