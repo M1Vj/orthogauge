@@ -1282,6 +1282,7 @@ def plot_fig4_esl_fpr_and_strata(
         ("K_U_h_L_logit_cov", r"$K_{U,h_L}$"),
         ("K_U_h_ell_J_eq_I", r"$J=I$"),
         ("H_space_procrustes", r"$H$-Space"),
+        (f"LAPD_{fam_a}", "LAPD"),
         (f"Binoculars_{fam_a}", "Binoculars"),
         (f"FastDetectGPT_{fam_a}", "Fast-Detect"),
         (f"DivEye_{fam_a}", "DivEye"),
@@ -1293,11 +1294,20 @@ def plot_fig4_esl_fpr_and_strata(
 
     n = len(pick)
     fig_w = max(14.6, 1.32 * n + 2.4)
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(fig_w, 5.65), gridspec_kw={"wspace": 0.22})
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(fig_w, 5.75), gridspec_kw={"wspace": 0.22})
 
     x = np.arange(n, dtype=np.float64)
     xlabels = [lbl for _, lbl in pick]
     pair_inline = _pretty_pair_inline(primary_pair)
+    fam_a_label = FAMILY_LABEL.get(fam_a, fam_a)
+    baseline_suffix = f"_{fam_a}"
+    n_cross = sum(1 for k, _ in pick if not k.endswith(baseline_suffix))
+    has_baseline_split = 0 < n_cross < n
+    if has_baseline_split:
+        baseline_range = f"{pick[n_cross][1]}–{pick[-1][1]}"
+        baseline_note = f"Single-family baselines ({baseline_range}) evaluated on {fam_a_label}"
+    else:
+        baseline_note = f"Single-family baselines evaluated on {fam_a_label}"
 
     # --- Panel A: Native-Calibrated 1% FPR Transfer -> Realized ESL FPR ---
     fpr_nat = [pdata[k].get("ood_fpr_native_at_dev1pct", float("nan")) * 100.0 for k, _ in pick]
@@ -1308,6 +1318,8 @@ def plot_fig4_esl_fpr_and_strata(
     w1 = 0.35
     gap1 = 0.06
     ax1.grid(axis="y", linestyle="--", alpha=0.28, color="#888888", zorder=0)
+    if has_baseline_split:
+        ax1.axvline(n_cross - 0.5, color="#94A3B8", linestyle=":", linewidth=1.0, alpha=0.85, zorder=2)
     bn = ax1.bar(x - w1 / 2.0 - gap1 / 2.0, fpr_nat_clean, width=w1, color=OI_BLUE, edgecolor="#FFFFFF", linewidth=0.5, label="Realized Native Human FPR (%)", zorder=3)
     be = ax1.bar(x + w1 / 2.0 + gap1 / 2.0, fpr_esl_clean, width=w1, color=OI_VERMILION, edgecolor="#FFFFFF", linewidth=0.5, label="Realized ESL Human FPR (%)", zorder=3)
     ax1.axhline(1.0, color=OI_GREEN, linestyle="--", linewidth=1.2, label="Calibrated Target (1.0%)", zorder=4)
@@ -1316,38 +1328,52 @@ def plot_fig4_esl_fpr_and_strata(
     max_fpr = max(max(fpr_nat_clean, default=0.0), max(fpr_esl_clean, default=0.0), 4.0)
     ax1.set_ylim(0.0, max_fpr * 1.28)
     ax1.set_xlim(-0.62, n - 0.38)
+
+    def _place_fpr_label(bar: Any, val: float, x_nudge: float) -> None:
+        cx = bar.get_x() + bar.get_width() / 2.0 + x_nudge
+        base_y = val + max_fpr * 0.022
+        y_pos = base_y
+        needs_leader = False
+        if 0.55 <= val <= 1.15:
+            y_pos = max(base_y, 1.28)
+            needs_leader = True
+        elif 2.55 <= val <= 3.05:
+            y_pos = max(base_y, 3.24)
+            needs_leader = (y_pos - val) > max_fpr * 0.045
+        if needs_leader:
+            ax1.plot(
+                [cx, cx],
+                [val + 0.04, y_pos - 0.05],
+                color="#64748B",
+                linewidth=0.75,
+                linestyle="-",
+                alpha=0.85,
+                zorder=5,
+            )
+        ax1.text(
+            cx,
+            y_pos,
+            f"{val:.1f}",
+            ha="center",
+            va="bottom",
+            fontsize=7.1,
+            fontweight="bold",
+            color="#1A1A1A",
+            bbox=LABEL_HALO_TIGHT,
+            zorder=6,
+        )
+
     for bar_n, vn, bar_e, ve in zip(bn, fpr_nat, be, fpr_esl):
         close_pair = np.isfinite(vn) and np.isfinite(ve) and abs(vn - ve) < max_fpr * 0.08
         nudge = 0.035 if close_pair else 0.0
         if np.isfinite(vn):
-            ax1.text(
-                bar_n.get_x() + bar_n.get_width() / 2.0 - nudge,
-                vn + max_fpr * 0.022,
-                f"{vn:.1f}",
-                ha="center",
-                va="bottom",
-                fontsize=7.1,
-                fontweight="bold",
-                color="#1A1A1A",
-                bbox=LABEL_HALO_TIGHT,
-                zorder=6,
-            )
+            _place_fpr_label(bar_n, vn, -nudge)
         if np.isfinite(ve):
-            ax1.text(
-                bar_e.get_x() + bar_e.get_width() / 2.0 + nudge,
-                ve + max_fpr * 0.022,
-                f"{ve:.1f}",
-                ha="center",
-                va="bottom",
-                fontsize=7.1,
-                fontweight="bold",
-                color="#1A1A1A",
-                bbox=LABEL_HALO_TIGHT,
-                zorder=6,
-            )
+            _place_fpr_label(bar_e, ve, nudge)
 
     ax1.set_xticks(x)
     ax1.set_xticklabels(xlabels, rotation=24, ha="right", fontsize=8.4)
+    ax1.set_xlabel(baseline_note, fontsize=8.3, color="#475569", labelpad=6)
     ax1.set_ylabel("Realized False Positive Rate (%)")
     ax1.set_title(f"A. Native 1% Threshold Transfer ({pair_inline})", pad=44)
     ax1.legend(
@@ -1374,6 +1400,8 @@ def plot_fig4_esl_fpr_and_strata(
     w2 = 0.255
     ax2.axhspan(ymin_b, 0.50, color="#ECEFF4", alpha=0.72, zorder=0)
     ax2.grid(axis="y", linestyle="--", alpha=0.28, color="#888888", zorder=1)
+    if has_baseline_split:
+        ax2.axvline(n_cross - 0.5, color="#94A3B8", linestyle=":", linewidth=1.0, alpha=0.85, zorder=2)
     sc = ax2.bar(x - w2, [v if np.isfinite(v) else 0.0 for v in s_clean], width=w2, color=OI_SKY, edgecolor="#FFFFFF", linewidth=0.5, label="Clean AI vs. ESL", zorder=3)
     sp = ax2.bar(x, [v if np.isfinite(v) else 0.0 for v in s_para], width=w2, color=OI_ORANGE, edgecolor="#FFFFFF", linewidth=0.5, label="Paraphrased AI vs. ESL", zorder=3)
     sf = ax2.bar(x + w2, [v if np.isfinite(v) else 0.0 for v in s_front], width=w2, color=OI_PURPLE, edgecolor="#FFFFFF", linewidth=0.5, label="Frontier/Chat AI vs. ESL", zorder=3)
@@ -1382,22 +1410,39 @@ def plot_fig4_esl_fpr_and_strata(
     for bars, vals in ((sc, s_clean), (sp, s_para), (sf, s_front)):
         for bar, v in zip(bars, vals):
             if np.isfinite(v):
-                ax2.text(
-                    bar.get_x() + bar.get_width() / 2.0,
-                    v + 0.014,
-                    f"{v:.2f}",
-                    ha="center",
-                    va="bottom",
-                    fontsize=6.9,
-                    fontweight="bold",
-                    color="#1A1A1A",
-                    rotation=90 if n >= 8 else 0,
-                    bbox=LABEL_HALO_TIGHT,
-                    zorder=6,
-                )
+                cx = bar.get_x() + bar.get_width() / 2.0
+                if 0.40 <= v < 0.50 and (v - ymin_b) >= 0.14:
+                    # Place cleanly inside the top of the bar so digits never cross the 0.50 dashed line
+                    ax2.text(
+                        cx,
+                        v - 0.015,
+                        f"{v:.2f}",
+                        ha="center",
+                        va="top",
+                        fontsize=6.9,
+                        fontweight="bold",
+                        color="#1A1A1A",
+                        rotation=90 if n >= 8 else 0,
+                        zorder=6,
+                    )
+                else:
+                    ax2.text(
+                        cx,
+                        v + 0.014,
+                        f"{v:.2f}",
+                        ha="center",
+                        va="bottom",
+                        fontsize=6.9,
+                        fontweight="bold",
+                        color="#1A1A1A",
+                        rotation=90 if n >= 8 else 0,
+                        bbox=LABEL_HALO_TIGHT,
+                        zorder=6,
+                    )
 
     ax2.set_xticks(x)
     ax2.set_xticklabels(xlabels, rotation=24, ha="right", fontsize=8.4)
+    ax2.set_xlabel(baseline_note, fontsize=8.3, color="#475569", labelpad=6)
     ax2.set_xlim(-0.62, n - 0.38)
     ax2.set_ylim(ymin_b, ymax_b)
     ax2.set_ylabel("AUROC vs. ESL Human Essays")
@@ -1720,7 +1765,26 @@ def main() -> None:
     )
     ap.add_argument("--fam-a", default=None, help="Override family A short prefix (auto-detected if omitted).")
     ap.add_argument("--fam-b", default=None, help="Override family B short prefix (auto-detected if omitted).")
+    ap.add_argument(
+        "--only",
+        "--figures",
+        dest="only",
+        default="all",
+        help="Comma-separated figures to generate: 'all' or subset of fig1,fig2,fig3,fig4,fig5 (default: all).",
+    )
     args = ap.parse_args()
+
+    valid_figs = {"fig1", "fig2", "fig3", "fig4", "fig5"}
+    raw_only = [tok.strip().lower() for tok in str(args.only or "all").split(",") if tok.strip()]
+    if not raw_only or "all" in raw_only:
+        selected_figs = set(valid_figs)
+    else:
+        selected_figs = set()
+        for tok in raw_only:
+            norm = f"fig{tok}" if tok.isdigit() else tok
+            if norm not in valid_figs:
+                ap.error(f"Unknown figure selector {tok!r}; expected 'all' or subset of {sorted(valid_figs)}.")
+            selected_figs.add(norm)
 
     manifests_dir = Path(args.manifests_dir)
     out_dir = Path(args.out_dir)
@@ -1740,33 +1804,36 @@ def main() -> None:
     created: List[Path] = []
 
     # Fig 1: Always generated from live alignment manifests when available
-    align_records = load_alignment_records(manifests_dir, verdicts=verdicts)
-    if align_records:
-        created.extend(plot_fig1_cross_family_geometry(align_records, out_dir))
-    else:
-        print(f"Skipping Fig 1: no alignment manifests found in {manifests_dir}")
+    if "fig1" in selected_figs:
+        align_records = load_alignment_records(manifests_dir, verdicts=verdicts)
+        if align_records:
+            created.extend(plot_fig1_cross_family_geometry(align_records, out_dir))
+        else:
+            print(f"Skipping Fig 1: no alignment manifests found in {manifests_dir}")
 
     # Fig 2: Always generated from live j_*_metrics.json manifests when available
-    vjp_records = load_vjp_and_j_records(manifests_dir)
-    if vjp_records:
-        created.extend(plot_fig2_theorem2_vjp_verification(vjp_records, out_dir))
-    else:
-        print(f"Skipping Fig 2: no j_*_metrics.json manifests found in {manifests_dir}")
+    if "fig2" in selected_figs:
+        vjp_records = load_vjp_and_j_records(manifests_dir)
+        if vjp_records:
+            created.extend(plot_fig2_theorem2_vjp_verification(vjp_records, out_dir))
+        else:
+            print(f"Skipping Fig 2: no j_*_metrics.json manifests found in {manifests_dir}")
 
-    # Fig 3: Triggered automatically when --analysis-json or --verdicts-json is provided
-    if analysis is not None or verdicts is not None:
+    # Fig 3 & Fig 4: Triggered automatically when --analysis-json or --verdicts-json is provided
+    if ("fig3" in selected_figs or "fig4" in selected_figs) and (analysis is not None or verdicts is not None):
         primary_pair, auto_fa, auto_fb = _select_primary_pair(analysis, verdicts, args.primary_pair)
         fam_a = args.fam_a or auto_fa
         fam_b = args.fam_b or auto_fb
-        created.extend(
-            plot_fig3_stage0_killgate_and_isoppl(analysis, verdicts, primary_pair, fam_a, fam_b, out_dir)
-        )
+        if "fig3" in selected_figs:
+            created.extend(
+                plot_fig3_stage0_killgate_and_isoppl(analysis, verdicts, primary_pair, fam_a, fam_b, out_dir)
+            )
         # Fig 4: Triggered automatically when --analysis-json is provided
-        if analysis is not None:
+        if "fig4" in selected_figs and analysis is not None:
             created.extend(plot_fig4_esl_fpr_and_strata(analysis, primary_pair, fam_a, out_dir))
 
     # Fig 5: Triggered when --within-corpus-json is provided or auto-discovered
-    if within_diag is not None:
+    if "fig5" in selected_figs and within_diag is not None:
         created.extend(plot_fig5_within_corpus_anisotropy(within_diag, analysis, out_dir))
 
     print(f"Generated {len(created)} publication figure file(s) in {out_dir}:")

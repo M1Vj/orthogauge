@@ -92,11 +92,21 @@ def build_synchronized_spans(
     if len(offsets_a) < 2 or len(offsets_b) < 2:
         return []
 
-    # Map char boundary -> token index ending at that boundary
-    end_a = {e: idx for idx, (s, e) in enumerate(offsets_a) if e > s}
-    end_b = {e: idx for idx, (s, e) in enumerate(offsets_b) if e > s}
-    start_a = {s: idx for idx, (s, e) in enumerate(offsets_a) if e > s}
-    start_b = {s: idx for idx, (s, e) in enumerate(offsets_b) if e > s}
+    # Map char boundary -> earliest token starting at s, latest token ending at e.
+    # Preserves leading byte-fallback sub-tokens sharing identical (s, e) on multi-byte UTF-8 chars.
+    start_a: dict[int, int] = {}
+    end_a: dict[int, int] = {}
+    for idx, (s, e) in enumerate(offsets_a):
+        if e > s:
+            start_a.setdefault(s, idx)
+            end_a[e] = idx
+
+    start_b: dict[int, int] = {}
+    end_b: dict[int, int] = {}
+    for idx, (s, e) in enumerate(offsets_b):
+        if e > s:
+            start_b.setdefault(s, idx)
+            end_b[e] = idx
 
     # Valid synchronization boundaries: character offsets where BOTH tokenizers have a clean boundary
     max_common_char = min(offsets_a[-1][1], offsets_b[-1][1])

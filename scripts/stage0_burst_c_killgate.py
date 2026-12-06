@@ -28,10 +28,10 @@ os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "120")
 os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "30")
 
-REMOTE_ROOT = Path("/content/orthogauge")
-SRC_DIR = REMOTE_ROOT / "src"
-if str(SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(SRC_DIR))
+REMOTE_ROOT = Path(os.environ.get("ORTHOGAUGE_ROOT", str(Path(__file__).resolve().parent.parent)))
+for _cand_src in (REMOTE_ROOT / "src", Path(__file__).resolve().parent.parent / "src"):
+    if _cand_src.is_dir() and str(_cand_src) not in sys.path:
+        sys.path.insert(0, str(_cand_src))
 
 import numpy as np
 import pandas as pd
@@ -71,10 +71,8 @@ T0 = time.monotonic()
 DIR_A = REMOTE_ROOT / "stage0_a"
 DIR_B = REMOTE_ROOT / "stage0_b"
 OUT_DIR = REMOTE_ROOT / "outputs" / "stage0_c"
-CACHE_DIR = Path("/content/hf_cache")
-CHUNK_ROOT = Path("/content/tmp_og_chunks_7b")
-OUT_DIR.mkdir(parents=True, exist_ok=True)
-CACHE_DIR.mkdir(parents=True, exist_ok=True)
+CACHE_DIR = Path(os.environ.get("HF_CACHE_DIR", str(REMOTE_ROOT / ".hf_cache")))
+CHUNK_ROOT = Path(os.environ.get("ORTHOGAUGE_CHUNK_DIR", str(REMOTE_ROOT / ".tmp_og_chunks_7b")))
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 CC_MAJOR = torch.cuda.get_device_capability(0)[0] if torch.cuda.is_available() else 0
 MODEL_DTYPE = torch.bfloat16 if (torch.cuda.is_available() and CC_MAJOR >= 8) else torch.float16
@@ -524,6 +522,8 @@ def build_iso_ppl_esl_vs_ai_mask(df: pd.DataFrame) -> tuple[np.ndarray, dict]:
 
 def main() -> None:
     register_orthogauge_attention()
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
     log(f"GPU={GPU_NAME} (cc={CC_MAJOR}) | dtype={MODEL_DTYPE} | chunk_size={CHUNK_SIZE}")
 
     pilot_df = pd.read_parquet(DIR_A / "stage0_pilot_600.parquet").reset_index(drop=True)

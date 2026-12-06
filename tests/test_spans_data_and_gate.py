@@ -47,6 +47,42 @@ def test_synchronized_spans_and_predictor_blocks():
     assert len({bids_a[0], bids_a[1], bids_a[3], bids_a[4]}) == 4
 
 
+def test_synchronized_spans_multibyte_byte_fallback_preserves_all_subtokens():
+    # Multi-byte UTF-8 characters (e.g. em-dash at [3, 4) and 4-byte emoji at [7, 8))
+    # where byte-fallback sub-tokens share identical (s, e) character offsets.
+    # Tokenizer A splits [3, 4) into 3 byte tokens (1, 2, 3) and [7, 8) into 4 byte tokens (5, 6, 7, 8).
+    # Tokenizer B emits 1 token for [3, 4) (1) and 2 byte tokens for [7, 8) (3, 4).
+    off_a = [
+        (0, 3),
+        (3, 4), (3, 4), (3, 4),
+        (4, 7),
+        (7, 8), (7, 8), (7, 8), (7, 8),
+        (8, 11),
+    ]
+    off_b = [
+        (0, 3),
+        (3, 4),
+        (4, 7),
+        (7, 8), (7, 8),
+        (8, 11),
+    ]
+    spans = build_synchronized_spans(off_a, off_b)
+    assert [(s.char_start, s.char_end) for s in spans] == [(3, 4), (4, 7), (7, 8), (8, 11)]
+    # All leading and trailing byte-fallback sub-tokens are preserved in both tokenizers
+    assert spans[0].tokens_a == (1, 2, 3) and spans[0].tokens_b == (1,)
+    assert spans[1].tokens_a == (4,) and spans[1].tokens_b == (2,)
+    assert spans[2].tokens_a == (5, 6, 7, 8) and spans[2].tokens_b == (3, 4)
+    assert spans[3].tokens_a == (9,) and spans[3].tokens_b == (5,)
+    assert spans[0].predictor_positions_a == (0, 1, 2)
+    assert spans[2].predictor_positions_a == (4, 5, 6, 7)
+    assert spans[2].predictor_positions_b == (2, 3)
+
+    bids_a = build_predictor_block_ids(len(off_a), [s.tokens_a for s in spans]).tolist()
+    assert bids_a[0] == bids_a[1] == bids_a[2]
+    assert bids_a[4] == bids_a[5] == bids_a[6] == bids_a[7]
+    assert len({bids_a[0], bids_a[3], bids_a[4], bids_a[8], bids_a[9]}) == 5
+
+
 def test_p1_3_loader_guards_and_p1_4_disjointness(tmp_path):
     # 1. Canonicalization
     raw = "Sure! Here's your essay:\n\n# Title\n**Hello** \u201cworld\u201d \u2014 it\u2019s *nice*."

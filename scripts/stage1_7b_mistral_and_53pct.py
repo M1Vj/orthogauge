@@ -20,10 +20,10 @@ os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "120")
 os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "30")
 
-REMOTE_ROOT = Path("/content/orthogauge")
-SRC_DIR = REMOTE_ROOT / "src"
-if str(SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(SRC_DIR))
+REMOTE_ROOT = Path(os.environ.get("ORTHOGAUGE_ROOT", str(Path(__file__).resolve().parent.parent)))
+for _cand_src in (REMOTE_ROOT / "src", Path(__file__).resolve().parent.parent / "src"):
+    if _cand_src.is_dir() and str(_cand_src) not in sys.path:
+        sys.path.insert(0, str(_cand_src))
 
 import torch
 
@@ -44,9 +44,7 @@ T0 = time.monotonic()
 GUARD_SEC = 1900.0
 IN_DIR = REMOTE_ROOT / "stage0_a"
 OUT_DIR = REMOTE_ROOT / "outputs" / "stage1"
-CACHE_DIR = Path("/content/hf_cache")
-OUT_DIR.mkdir(parents=True, exist_ok=True)
-CACHE_DIR.mkdir(parents=True, exist_ok=True)
+CACHE_DIR = Path(os.environ.get("HF_CACHE_DIR", str(REMOTE_ROOT / ".hf_cache")))
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 CC_MAJOR = torch.cuda.get_device_capability(0)[0] if torch.cuda.is_available() else 0
 USE_BF16 = bool(torch.cuda.is_available() and CC_MAJOR >= 8)
@@ -141,6 +139,8 @@ def extract_j_time_guarded(
 
 def main() -> None:
     register_orthogauge_attention()
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
     vram_gb = (torch.cuda.get_device_properties(0).total_memory / (1024**3)) if torch.cuda.is_available() else 0.0
     mb = 16 if vram_gb >= 36.0 else 8
     c_chunk = 64 if vram_gb >= 36.0 else 32

@@ -8,6 +8,7 @@ Configured via env vars (or CLI defaults embedded by wrapper):
   - OG_PASS_COUNT_T4: number of passages when running on T4 (e.g. 128 for 1B/1.7B, 64 for 3B)
   - OG_PASS_COUNT_FAST: number of passages when running on L4/A100/G4/H100 (default 128)
   - OG_VOCAB_FILE: 'vocab_split_small3.json' or 'vocab_split.json'
+  - OG_TAG: output tag (default f'j_{OG_MODEL_KEY}_l{OG_DEPTH_PCT}')
 
 Features:
   - True sm_80+ bf16 / sm_75 fp16 Tensor Core detection (`get_device_capability(0)[0] >= 8`)
@@ -26,10 +27,10 @@ from pathlib import Path
 import sys
 import time
 
-REMOTE_ROOT = Path("/content/orthogauge")
-SRC_DIR = REMOTE_ROOT / "src"
-if str(SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(SRC_DIR))
+REMOTE_ROOT = Path(os.environ.get("ORTHOGAUGE_ROOT", str(Path(__file__).resolve().parent.parent)))
+for _cand_src in (REMOTE_ROOT / "src", Path(__file__).resolve().parent.parent / "src"):
+    if _cand_src.is_dir() and str(_cand_src) not in sys.path:
+        sys.path.insert(0, str(_cand_src))
 
 import numpy as np
 import torch
@@ -59,8 +60,7 @@ from orthogauge.vocab import build_shared_vocab_split
 T0 = time.monotonic()
 GUARD_SEC = 1900.0  # Leave >= 13 min headroom for H-anchors, VJP check, save, and sync-down!
 IN_DIR = REMOTE_ROOT / "stage0_a"
-CACHE_DIR = Path("/content/hf_cache")
-CACHE_DIR.mkdir(parents=True, exist_ok=True)
+CACHE_DIR = Path(os.environ.get("HF_CACHE_DIR", str(REMOTE_ROOT / ".hf_cache")))
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 CC_MAJOR = torch.cuda.get_device_capability(0)[0] if torch.cuda.is_available() else 0
 USE_BF16 = bool(torch.cuda.is_available() and CC_MAJOR >= 8)
@@ -68,16 +68,16 @@ MODEL_DTYPE = torch.bfloat16 if USE_BF16 else torch.float16
 VRAM_GB = (torch.cuda.get_device_properties(0).total_memory / (1024**3)) if torch.cuda.is_available() else 0.0
 GPU_NAME = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
 
-MODEL_KEY = "__MODEL_KEY__"
-PARTNER_KEY = "__PARTNER_KEY__"
-DEPTH_PCT = int("__DEPTH_PCT__")
-PASS_START = int("__PASS_START__")
-PASS_COUNT_T4 = int("__PASS_COUNT_T4__")
-PASS_COUNT_FAST = int("__PASS_COUNT_FAST__")
-TAG = "__TAG__"
+MODEL_KEY = os.environ.get("OG_MODEL_KEY", "qwen25_3b")
+PARTNER_KEY = os.environ.get("OG_PARTNER_KEY", "olmo2_1b")
+DEPTH_PCT = int(os.environ.get("OG_DEPTH_PCT", "87"))
+PASS_START = int(os.environ.get("OG_PASS_START", "0"))
+PASS_COUNT_T4 = int(os.environ.get("OG_PASS_COUNT_T4", "64"))
+PASS_COUNT_FAST = int(os.environ.get("OG_PASS_COUNT_FAST", "128"))
+VOCAB_FILE = os.environ.get("OG_VOCAB_FILE", "vocab_split.json")
+TAG = os.environ.get("OG_TAG", f"j_{MODEL_KEY}_l{DEPTH_PCT}")
 
 OUT_DIR = REMOTE_ROOT / "outputs" / TAG
-OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def log(msg: str) -> None:
@@ -248,6 +248,8 @@ def verify_vjp(model, tokenizer, other_tok, texts: list[str], layer_idx: int, no
 
 def main() -> None:
     register_orthogauge_attention()
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
     is_fast_gpu = CC_MAJOR >= 8 and VRAM_GB >= 20.0
     target_passages = PASS_COUNT_FAST if is_fast_gpu else PASS_COUNT_T4
     mb = 16 if VRAM_GB >= 36.0 else 8
@@ -260,7 +262,7 @@ def main() -> None:
     vjp_texts = passages_all[128:142]
 
     # Load pre-built 7B vocab_split.json if present & matches MODEL_KEY; otherwise build deterministic 3-family small split
-    vocab_json_p = IN_DIR / "vocab_split.json"
+    vocab_json_p = IN_DIR / VOCAB_FILE
     if vocab_json_p.is_file():
         vdata = json.loads(vocab_json_p.read_text(encoding="utf-8"))
         if MODEL_KEY in vdata.get("token_ids", {}):

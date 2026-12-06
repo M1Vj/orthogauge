@@ -1,9 +1,9 @@
 """Privacy & secret audit scanner for the ORTHOGAUGE repository.
 
 Scans all tracked files and git commit history for:
-  - Email addresses (excluding standard RFC/example or public package metadata if explicitly allowlisted)
+  - Email addresses (commit Author/Committer headers must use GitHub noreply addresses)
   - Private keys, OAuth tokens, API keys, JWTs, and bearer credentials
-  - Local absolute home paths leaking usernames
+  - Local absolute home/temp paths and private orchestration/harness artifacts
 Exits 0 iff zero findings; exits 1 otherwise.
 """
 
@@ -28,7 +28,21 @@ PATTERNS = [
     ("email_address", re.compile(r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9][A-Za-z0-9._%+\-]*@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")),
     ("local_home_path", re.compile(r"/Users/[A-Za-z0-9._\-]+/")),
     ("oauth_token_field", re.compile(r"(?:access_token|refresh_token|client_secret)\s*[:=]\s*['\"][A-Za-z0-9._\-/+=]{12,}")),
+    # Dynamically joined so this scanner never contains literal forbidden strings
+    ("infra_harness_ref", re.compile(re.escape("colab_" + "lease"), re.IGNORECASE)),
+    ("infra_receipt_ref", re.compile(re.escape("lease_" + "receipts"), re.IGNORECASE)),
+    ("infra_ledger_ref", re.compile(re.escape("cu_budget_" + "ledger"), re.IGNORECASE)),
+    ("infra_worker_schema", re.compile(re.escape("bounded_worker_" + "report_v1"), re.IGNORECASE)),
+    ("local_agent_dir", re.compile(re.escape(".cod" + "ex/"))),
+    ("macos_temp_path", re.compile(re.escape("/var/" + "folders/"))),
 ]
+
+NOREPLY_EMAIL_RE = re.compile(
+    r"^[A-Za-z0-9._%+\-]+@" + re.escape("users.noreply.github.com") + r"$",
+    re.IGNORECASE,
+)
+COMMIT_SHA_RE = re.compile(r"^commit ([0-9a-f]{40})\b")
+HEADER_EMAIL_RE = re.compile(r"<([^<>]+)>")
 
 # Skip binary files and self
 SKIP_EXTENSIONS = {".png", ".jpg", ".jpeg", ".pdf", ".pt", ".parquet", ".zip", ".gz", ".pyc"}
@@ -64,18 +78,54 @@ def main() -> int:
             continue
         findings.extend(scan_text(rel, content))
 
-    # 2. Scan git commit messages & diffs
+    # 2. Verify every git commit Author & Committer email uses a GitHub noreply address
+    commit_identities = subprocess.check_output(
+        ["git", "-C", str(REPO_ROOT), "log", "--all", "--format=%H\t%ae\t%ce"],
+        text=True,
+        errors="ignore",
+    ).splitlines()
+    for row in commit_identities:
+        parts = row.split("\t")
+        if len(parts) != 3:
+            continue
+        sha, author_email, committer_email = parts
+        if not NOREPLY_EMAIL_RE.match(author_email.strip()):
+            findings.append(f"git-history:{sha[:12]} [non_noreply_author_email] {author_email!r}")
+        if not NOREPLY_EMAIL_RE.match(committer_email.strip()):
+            findings.append(f"git-history:{sha[:12]} [non_noreply_committer_email] {committer_email!r}")
+
+    # 3. Scan git commit messages, headers & diffs
     git_log = subprocess.check_output(
-        ["git", "-C", str(REPO_ROOT), "log", "--all", "-p"],
+        ["git", "-C", str(REPO_ROOT), "log", "--all", "-p", "--format=fuller"],
         text=True,
         errors="ignore",
     )
-    # Exclude git's own Author/Committer headers and strip leading unified-diff +/- prefixes
-    # so Python @decorators (e.g. +@pytest.mark.parametrize) are not misparsed as emails
+    # Validate commit Author/Commit headers instead of skipping blindly, and strip leading
+    # unified-diff +/- prefixes so Python @decorators are not misparsed as emails
     filtered_lines = []
+    in_header = False
+    current_commit = "unknown"
     for ln in git_log.splitlines():
-        if ln.startswith(("Author:", "Commit:", "AuthorDate:", "CommitDate:")):
+        m_sha = COMMIT_SHA_RE.match(ln)
+        if m_sha:
+            in_header = True
+            current_commit = m_sha.group(1)[:12]
             continue
+        if in_header:
+            if ln == "":
+                in_header = False
+                continue
+            if ln.startswith(("Author:", "Commit:", "Committer:")):
+                m_email = HEADER_EMAIL_RE.search(ln)
+                if not m_email or not NOREPLY_EMAIL_RE.match(m_email.group(1).strip()):
+                    findings.append(f"git-history:{current_commit} [non_noreply_header] {ln.strip()!r}")
+                else:
+                    # Still scan the non-email portion of the header line for secrets/paths
+                    prefix = ln[: m_email.start()]
+                    findings.extend(scan_text(f"git-history:{current_commit}", prefix))
+                continue
+            if ln.startswith(("AuthorDate:", "CommitDate:", "Merge:")):
+                continue
         if ln.startswith(("+", "-")) and not ln.startswith(("+++", "---")):
             ln = ln[1:]
         filtered_lines.append(ln)

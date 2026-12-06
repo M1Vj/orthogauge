@@ -13,14 +13,15 @@ from __future__ import annotations
 
 import gc
 import json
+import os
 from pathlib import Path
 import sys
 import time
 
-REMOTE_ROOT = Path("/content/orthogauge")
-SRC_DIR = REMOTE_ROOT / "src"
-if str(SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(SRC_DIR))
+REMOTE_ROOT = Path(os.environ.get("ORTHOGAUGE_ROOT", str(Path(__file__).resolve().parent.parent)))
+for _cand_src in (REMOTE_ROOT / "src", Path(__file__).resolve().parent.parent / "src"):
+    if _cand_src.is_dir() and str(_cand_src) not in sys.path:
+        sys.path.insert(0, str(_cand_src))
 
 import numpy as np
 import pandas as pd
@@ -49,9 +50,7 @@ from orthogauge.spans import build_synchronized_spans, tokenize_with_offsets
 T0 = time.monotonic()
 IN_DIR = REMOTE_ROOT / "stage0_a"
 OUT_DIR = REMOTE_ROOT / "outputs" / "stage0_b"
-CACHE_DIR = Path("/content/hf_cache")
-OUT_DIR.mkdir(parents=True, exist_ok=True)
-CACHE_DIR.mkdir(parents=True, exist_ok=True)
+CACHE_DIR = Path(os.environ.get("HF_CACHE_DIR", str(REMOTE_ROOT / ".hf_cache")))
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
@@ -192,6 +191,8 @@ def _cosine_kernel_rows(mat: torch.Tensor) -> np.ndarray:
 
 def main() -> None:
     register_orthogauge_attention()
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
     vocab_data = json.loads((IN_DIR / "vocab_split.json").read_text(encoding="utf-8"))
     passages_all = json.loads((IN_DIR / "wikitext103_passages.json").read_text(encoding="utf-8"))
     passages_txt = passages_all[:128]

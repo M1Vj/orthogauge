@@ -33,6 +33,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 DEFAULT_REPO_ROOT = Path(__file__).resolve().parent.parent
 TARGET_DOCS = ("paper/orthogauge.md", "README.md")
+HYGIENE_ONLY_DOCS = ("PREREGISTRATION.md",)
 
 PENDING_RE = re.compile(r"\bPENDING_[A-Z0-9_]+\b")
 # Construct home-path regex dynamically so privacy scanners never flag this script
@@ -1032,7 +1033,7 @@ def verify_stage0_paper_tables(
         if dl_checked < 9 or iso_checked < 6:
             res.fail(f"{doc_label}: Table 10 checked too few rows (DeLong={dl_checked}, Iso-PPL={iso_checked})")
 
-    # --- Table 11: Per-Stratum AI Detection & Native/ESL FPR ---
+    # --- Table 11: Per-Stratum AI Detection & Native/ESL FPR + Realized AI TPR ---
     st_tab: Optional[MdTable] = None
     for tab in tables:
         if _find_col(tab.headers, ["clean", "ai"]) is not None and _find_col(tab.headers, ["esl", "fpr"]) is not None:
@@ -1041,34 +1042,47 @@ def verify_stage0_paper_tables(
     if st_tab is None:
         res.fail(f"{doc_label}: missing Per-Stratum & ESL FPR table (Table 11)")
     else:
-        st_checked = 0
-        for lineno, cells in st_tab.rows:
-            bt = re.findall(r"`([^`]+)`", cells[0])
-            if len(bt) == 2 and bt[0] in analysis["pairs"]:
-                pk, mname = bt[0], bt[1]
-            elif len(bt) == 1 and cells[0].startswith("Baseline:"):
-                pk, mname = "q3b_smol", bt[0]
-            else:
-                continue
-            md = analysis["pairs"][pk]["methods"][mname]
-            st = md["strata"]
-            st_checked += 1
-            _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] nat_fpr", _extract_first_number(cells[1]), float(md["ood_fpr_native_at_dev1pct"]) * 100.0, 0.06, res, verbose)
-            _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] esl_fpr", _extract_first_number(cells[2]), float(md["ood_fpr_esl_at_dev1pct"]) * 100.0, 0.06, res, verbose)
-            c_nums = _extract_all_numbers(cells[3])
-            p_nums = _extract_all_numbers(cells[4])
-            f_nums = _extract_all_numbers(cells[5])
-            if len(c_nums) >= 2 and len(p_nums) >= 2 and len(f_nums) >= 2:
-                _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] clean_all", c_nums[0], float(st["clean_ai_vs_all_hum"]), tol, res, verbose)
-                _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] clean_esl", c_nums[1], float(st["clean_ai_vs_esl_hum"]), tol, res, verbose)
-                _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] para_all", p_nums[0], float(st["paraphrase_ai_vs_all_hum"]), tol, res, verbose)
-                _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] para_esl", p_nums[1], float(st["paraphrase_ai_vs_esl_hum"]), tol, res, verbose)
-                _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] front_all", f_nums[0], float(st["frontier_chat_ai_vs_all_hum"]), tol, res, verbose)
-                _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] front_esl", f_nums[1], float(st["frontier_chat_ai_vs_esl_hum"]), tol, res, verbose)
-            else:
-                res.fail(f"{doc_label}:{lineno} [{pk}:{mname}] malformed strata cells")
-        if st_checked < 12:
-            res.fail(f"{doc_label}: Table 11 checked too few rows ({st_checked})")
+        c_nat = _find_col(st_tab.headers, ["native", "fpr"])
+        c_esl = _find_col(st_tab.headers, ["esl", "fpr"])
+        c_tpr = _find_col(st_tab.headers, ["realized", "ai", "tpr"])
+        c_cln = _find_col(st_tab.headers, ["clean", "ai"])
+        c_par = _find_col(st_tab.headers, ["paraphrase", "ai"])
+        c_frt = _find_col(st_tab.headers, ["frontier", "chat"])
+        if None in (c_nat, c_esl, c_tpr, c_cln, c_par, c_frt):
+            res.fail(
+                f"{doc_label}: Table 11 missing required column(s) "
+                f"(need Native FPR, ESL FPR, Realized AI TPR, Clean/Paraphrase/Frontier strata)"
+            )
+        else:
+            st_checked = 0
+            for lineno, cells in st_tab.rows:
+                bt = re.findall(r"`([^`]+)`", cells[0])
+                if len(bt) == 2 and bt[0] in analysis["pairs"]:
+                    pk, mname = bt[0], bt[1]
+                elif len(bt) == 1 and cells[0].startswith("Baseline:"):
+                    pk, mname = "q3b_smol", bt[0]
+                else:
+                    continue
+                md = analysis["pairs"][pk]["methods"][mname]
+                st = md["strata"]
+                st_checked += 1
+                _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] nat_fpr", _extract_first_number(cells[c_nat]), float(md["ood_fpr_native_at_dev1pct"]) * 100.0, 0.06, res, verbose)
+                _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] esl_fpr", _extract_first_number(cells[c_esl]), float(md["ood_fpr_esl_at_dev1pct"]) * 100.0, 0.06, res, verbose)
+                _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] realized_ai_tpr", _extract_first_number(cells[c_tpr]), float(md["ood_tpr_ai_at_dev1pct"]) * 100.0, 0.06, res, verbose)
+                c_nums = _extract_all_numbers(cells[c_cln])
+                p_nums = _extract_all_numbers(cells[c_par])
+                f_nums = _extract_all_numbers(cells[c_frt])
+                if len(c_nums) >= 2 and len(p_nums) >= 2 and len(f_nums) >= 2:
+                    _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] clean_all", c_nums[0], float(st["clean_ai_vs_all_hum"]), tol, res, verbose)
+                    _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] clean_esl", c_nums[1], float(st["clean_ai_vs_esl_hum"]), tol, res, verbose)
+                    _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] para_all", p_nums[0], float(st["paraphrase_ai_vs_all_hum"]), tol, res, verbose)
+                    _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] para_esl", p_nums[1], float(st["paraphrase_ai_vs_esl_hum"]), tol, res, verbose)
+                    _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] front_all", f_nums[0], float(st["frontier_chat_ai_vs_all_hum"]), tol, res, verbose)
+                    _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] front_esl", f_nums[1], float(st["frontier_chat_ai_vs_esl_hum"]), tol, res, verbose)
+                else:
+                    res.fail(f"{doc_label}:{lineno} [{pk}:{mname}] malformed strata cells")
+            if st_checked < 12:
+                res.fail(f"{doc_label}: Table 11 checked too few rows ({st_checked})")
 
 
 def verify_stage0_readme_table(
@@ -1130,14 +1144,33 @@ def verify_stage0_readme_table(
                 _check_close(f"{doc_label}:{lineno} [{pkey}:S_C3b] iso_resid", n5[1], float(p["residualization_iso_ppl"]["S_C3b_local_gram"]["iso_resid_auroc"]), tol, res, verbose)
                 _check_close_pval(f"{doc_label}:{lineno} [{pkey}:S_C3b] iso_p", n5[2], float(p["residualization_iso_ppl"]["S_C3b_local_gram"]["iso_lrt_p"]), res, verbose)
 
-                # Col 6: ESL FPR
-                _check_close(f"{doc_label}:{lineno} [{pkey}] esl_fpr", _extract_first_number(cells[6]), float(p["methods"]["S_C1_orth"]["ood_fpr_esl_at_dev1pct"]) * 100.0, 0.06, res, verbose)
-
-                # Col 7: Verdict
-                if v["decision"] in cells[7]:
-                    res.ok(f"{doc_label}:{lineno} [{pkey}] verdict={v['decision']}", verbose)
+                # Col 6: S_C1 Native / ESL FPR
+                n6 = _extract_all_numbers(cells[6])
+                if len(n6) < 2:
+                    res.fail(f"{doc_label}:{lineno} [{pkey}] expected Native / ESL FPR in col 6, got {cells[6]!r}")
                 else:
-                    res.fail(f"{doc_label}:{lineno} [{pkey}] verdict mismatch: {cells[7]!r} vs {v['decision']!r}")
+                    _check_close(f"{doc_label}:{lineno} [{pkey}:S_C1] nat_fpr", n6[0], float(p["methods"]["S_C1_orth"]["ood_fpr_native_at_dev1pct"]) * 100.0, 0.06, res, verbose)
+                    _check_close(f"{doc_label}:{lineno} [{pkey}:S_C1] esl_fpr", n6[1], float(p["methods"]["S_C1_orth"]["ood_fpr_esl_at_dev1pct"]) * 100.0, 0.06, res, verbose)
+
+                # Col 7: Realized AI TPR (S_C1 / S_C3b / S_C3a)
+                c_tpr = _find_col(s0_tab.headers, ["realized", "ai", "tpr"])
+                c_ver = _find_col(s0_tab.headers, ["kill-gate", "verdict"])
+                if c_tpr is None or c_ver is None:
+                    res.fail(f"{doc_label}: Stage-0 summary table missing Realized AI TPR or Kill-Gate Verdict column")
+                else:
+                    n7 = _extract_all_numbers(cells[c_tpr])
+                    if len(n7) < 3:
+                        res.fail(f"{doc_label}:{lineno} [{pkey}] expected 3 Realized AI TPR values (S_C1/S_C3b/S_C3a), got {cells[c_tpr]!r}")
+                    else:
+                        _check_close(f"{doc_label}:{lineno} [{pkey}:S_C1] realized_ai_tpr", n7[0], float(p["methods"]["S_C1_orth"]["ood_tpr_ai_at_dev1pct"]) * 100.0, 0.06, res, verbose)
+                        _check_close(f"{doc_label}:{lineno} [{pkey}:S_C3b] realized_ai_tpr", n7[1], float(p["methods"]["S_C3b_local_gram"]["ood_tpr_ai_at_dev1pct"]) * 100.0, 0.06, res, verbose)
+                        _check_close(f"{doc_label}:{lineno} [{pkey}:S_C3a] realized_ai_tpr", n7[2], float(p["methods"]["S_C3a_doc_ks_lift"]["ood_tpr_ai_at_dev1pct"]) * 100.0, 0.06, res, verbose)
+
+                    # Verdict
+                    if v["decision"] in cells[c_ver]:
+                        res.ok(f"{doc_label}:{lineno} [{pkey}] verdict={v['decision']}", verbose)
+                    else:
+                        res.fail(f"{doc_label}:{lineno} [{pkey}] verdict mismatch: {cells[c_ver]!r} vs {v['decision']!r}")
                 break
         if not matched:
             res.fail(f"{doc_label}: Stage-0 summary table missing row for {pkey}")
@@ -1259,6 +1292,22 @@ def main() -> int:
             verify_stage0_paper_tables(tables, stage0_analysis, stage0_verdicts, args.tol, res, args.verbose)
         elif doc_rel == "README.md":
             verify_stage0_readme_table(tables, stage0_analysis, stage0_verdicts, args.tol, res, args.verbose)
+
+    # 2d. Math-hygiene & zero-PII/local-path checks for hygiene-only docs (e.g. PREREGISTRATION.md)
+    for doc_rel in HYGIENE_ONLY_DOCS:
+        doc_path = repo_root / doc_rel
+        if not doc_path.is_file():
+            res.fail(f"Missing hygiene-only document: {doc_rel}")
+            continue
+        text = doc_path.read_text(encoding="utf-8")
+        check_math_delimiters(doc_rel, text, res, args.verbose)
+        home_hits = 0
+        for lineno, line in _strip_fenced_code_blocks(text):
+            for m in LOCAL_HOME_RE.finditer(line):
+                res.fail(f"{doc_rel}:{lineno} leaked local home path: {m.group(0)!r}")
+                home_hits += 1
+        if home_hits == 0:
+            res.ok(f"{doc_rel}: zero leaked local home paths", args.verbose)
 
     # 3. Print summary report
     mode_label = "ALLOW-PENDING DRAFT MODE" if args.allow_pending else "STRICT PUBLICATION MODE"
