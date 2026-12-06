@@ -179,8 +179,24 @@ def check_math_delimiters(doc_label: str, text: str, res: CheckResult, verbose: 
     inline_errors = 0
 
     for lineno, raw_line in lines:
-        # Remove inline code spans `...` before scanning math delimiters
-        line = re.sub(r"`[^`]*`", "", raw_line)
+        # Validate and remove GitHub-native inline math $`...`$ before stripping code spans
+        def _check_gfm_math(m: re.Match[str]) -> str:
+            nonlocal inline_errors
+            inner = m.group(1)
+            if not inner.strip():
+                res.fail(f"{doc_label}:{lineno} empty GitHub inline math '$``$' span")
+                inline_errors += 1
+            if re.search(r"(?<!\\)%", inner):
+                res.fail(
+                    f"{doc_label}:{lineno} bare unescaped '%' inside inline math "
+                    f"$`{inner}`$ (escape as '\\%' or move '%' outside math)"
+                )
+                inline_errors += 1
+            return ""
+
+        line_no_gfm_math = re.sub(r"\$`([^`]+)`\$", _check_gfm_math, raw_line)
+        # Remove remaining inline code spans `...` before scanning standard math delimiters
+        line = re.sub(r"`[^`]*`", "", line_no_gfm_math)
 
         # Track $$ toggles on this line
         pos = 0
