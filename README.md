@@ -12,6 +12,14 @@ ORTHOGAUGE extends the Platonic Representation Hypothesis in Jacobian-Space ([`a
 
 ---
 
+## AI Involvement & Transparency Disclosure
+
+AI coding and research agents were heavily involved across the creation, execution, analysis, auditing, and writing of ORTHOGAUGE: ideation and literature synthesis, mathematical and experimental design refinement, software engineering and unit testing, remote GPU experiment orchestration, statistical analysis and figure generation, automated adversarial/privacy/number-parity auditing, and manuscript and documentation drafting and editing.
+
+All work ran under the human author's direction, oversight, verification, and release approval. Every empirical metric in this repository is checked automatically against SHA-256-verified JSON manifests (`scripts/verify_paper_numbers.py`), and all mathematical claims are backed by offline unit tests and real-GPU verification. Full responsibility for the protocol, claims, and published artifacts rests with the human author.
+
+---
+
 ## Core Mathematical & Engineering Contributions (v1.1)
 
 Every mathematical guarantee below was locked in [`PREREGISTRATION.md`](PREREGISTRATION.md) prior to GPU allocation and is enforced by automated unit tests and manifest verification:

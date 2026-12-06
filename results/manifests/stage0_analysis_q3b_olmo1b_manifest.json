@@ -1,0 +1,21 @@
+{
+  "files": [
+    {
+      "bytes": 62120,
+      "path": "stage0_analysis_q3b_olmo1b.json",
+      "sha256": "5364ecdab53ae6812fe4a10b7492668249f8ac72de8c5573d80e72691d097c27"
+    },
+    {
+      "bytes": 10460,
+      "path": "stage0_tables_q3b_olmo1b.md",
+      "sha256": "e49d87fbdd8d358f747462a9b900ddb8959ce625c2520d731b4594d3f528bf8f"
+    }
+  ],
+  "metadata": {
+    "n_boot": 10000,
+    "pairs": [
+      "q3b_olmo1b"
+    ],
+    "stage": "statistical_synthesis"
+  }
+}

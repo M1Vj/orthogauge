@@ -19,6 +19,22 @@ On real GPUs across three architecturally distinct open transformer families—`
 
 ---
 
+## AI Involvement & Transparency Disclosure
+
+AI coding and research agents played a heavy role across the creation, execution, analysis, auditing, and writing of this work. Specifically, AI agents assisted extensively with:
+
+- ideation and literature synthesis;
+- mathematical and experimental design refinement;
+- software engineering, implementation, and unit testing;
+- remote GPU experiment orchestration;
+- statistical analysis and figure generation;
+- automated adversarial, privacy, and number-parity auditing; and
+- manuscript and documentation drafting and editing.
+
+Every stage ran under the human author's direction, oversight, verification, and release approval. All reported empirical metrics trace to SHA-256-verified on-disk manifests checked by `scripts/verify_paper_numbers.py`, and all mathematical guarantees are backed by automated unit tests and real-GPU checks. The human author takes full responsibility for the claims, experimental protocol, and released artifacts.
+
+---
+
 ## 1. Introduction
 
 Detecting machine-generated text without brittle supervised classifiers remains a central open problem in trustworthy language modeling. Modern zero-shot detectors exploit statistical regularities in next-token log-probabilities $\{p(x_{t+1} \mid x_{\le t})\}_{t=1}^T$ computed by one or two observer language models: conditional probability curvature (`Fast-DetectGPT`), cross-perplexity ratios (`Binoculars`), surprisal dispersion (`DivEye`, `Lastde++`), base-vs-instruct preference discrepancy (`LAPD`, `IRM`), local entropy fluctuations, and context perturbation discrepancy (`CPD`). Despite substantial empirical progress, every such detector is a **zero-order functional** of final-layer scalar token probabilities. By late 2026, three failure modes have shown that zero-order probability statistics hit a fundamental identifiability ceiling:
@@ -377,6 +393,7 @@ False accusations of AI generation carry severe academic and professional harm, 
 
 - **Pinned Assets & Deterministic Hashing:** Every model checkpoint is pinned by exact HuggingFace commit SHA (`configs/orthogauge_v1.1.yaml`, `src/orthogauge/models.py`), all splits use deterministic SHA-256 group hashing (`seed = 20261204`), and every experimental output writes a companion SHA-256 manifest in `results/manifests/`.
 - **Automated Number & Privacy Verification:** `scripts/verify_paper_numbers.py` enforces exact tolerance matching (`<= 0.0005`) between every reported number in this manuscript / `README.md` and `results/manifests/*.json`, verifies GFM/LaTeX rendering hygiene, and fails in default strict mode if any `PENDING_*` placeholder or missing figure link remains. `scripts/audit_privacy.py` scans tracked files and git history to guarantee zero leaked emails, local home paths, or credentials.
+- **AI Involvement Disclosure:** Heavy AI agent involvement across design, coding, GPU orchestration, analysis, auditing, and writing—under human author direction, oversight, verification, and release approval—is disclosed in full in the [AI Involvement & Transparency Disclosure](#ai-involvement--transparency-disclosure) section immediately following the Abstract.
 
 ---
 
