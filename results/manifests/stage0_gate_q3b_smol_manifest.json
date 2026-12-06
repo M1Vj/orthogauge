@@ -1,0 +1,18 @@
+{
+  "files": [
+    {
+      "bytes": 811797,
+      "path": "stage0_scores_600_q3b_smol.parquet",
+      "sha256": "be240dffa684a2665d01bba74b087864c91f2c42d6ff2df5211a7f0d5025cb03"
+    },
+    {
+      "bytes": 5880,
+      "path": "stage0_gate_q3b_smol_verdicts.json",
+      "sha256": "4f4760217879f2915395527460d559ed0066e2caa601ec7cf45dad1814d533c4"
+    }
+  ],
+  "metadata": {
+    "pair": "qwen25_3b <-> smollm2_1p7b",
+    "stage": "stage0_gate_q3b_smol"
+  }
+}

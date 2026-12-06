@@ -1,0 +1,17 @@
+{
+  "files": [
+    {
+      "bytes": 193006509,
+      "path": "j_qwen25_3b_l87.pt",
+      "sha256": "d8db816114d1f913fc5e16e9c264f7e0b345d351abf1ae1d2c00ab6e50179768"
+    },
+    {
+      "bytes": 687,
+      "path": "j_qwen25_3b_l87_metrics.json",
+      "sha256": "9a2de93e4315a46fb5fed1b4763e67e97f3ca29ed888fca62aae96c26501d8e8"
+    }
+  ],
+  "metadata": {
+    "tag": "j_qwen25_3b_l87"
+  }
+}

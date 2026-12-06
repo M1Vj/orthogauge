@@ -1,0 +1,24 @@
+{
+  "tag": "j_olmo2_1b_l87",
+  "model_key": "olmo2_1b",
+  "repo_id": "allenai/OLMo-2-0425-1B",
+  "revision": "a1847dff35000b4271fa70afc5db10fd29fedbdf",
+  "gpu": "Tesla T4",
+  "dtype": "torch.float16",
+  "depth_pct": 87,
+  "layer_idx": 13,
+  "pass_start": 0,
+  "n_passages_done": 128,
+  "j_norm": 90.92147827148438,
+  "j_elapsed_seconds": 965.16,
+  "vjp_verification": {
+    "low_prec_dtype": "torch.float16",
+    "low_prec_max_rel_err": 0.0024246092633219553,
+    "low_prec_mean_rel_err": 0.0017103222013722108,
+    "fp32_max_rel_err": 9.57809480314945e-07,
+    "fp32_mean_rel_err": 7.788101600154476e-07,
+    "n_docs_low": 10,
+    "n_docs_fp32": 4
+  },
+  "total_elapsed_seconds": 1071.29
+}

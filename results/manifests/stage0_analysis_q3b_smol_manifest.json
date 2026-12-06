@@ -1,0 +1,21 @@
+{
+  "files": [
+    {
+      "bytes": 61800,
+      "path": "stage0_analysis_q3b_smol.json",
+      "sha256": "2d78f4cfdec04573a397cdc94d8bdd324d5fbb98d98e8f7495d599548ef4b0b2"
+    },
+    {
+      "bytes": 10438,
+      "path": "stage0_tables_q3b_smol.md",
+      "sha256": "9ed2459638904182184c48830a93357ef39adb084033646e928980d5c601e46c"
+    }
+  ],
+  "metadata": {
+    "n_boot": 10000,
+    "pairs": [
+      "q3b_smol"
+    ],
+    "stage": "statistical_synthesis"
+  }
+}

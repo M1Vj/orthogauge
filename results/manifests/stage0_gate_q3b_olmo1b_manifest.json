@@ -1,0 +1,18 @@
+{
+  "files": [
+    {
+      "bytes": 812450,
+      "path": "stage0_scores_600_q3b_olmo1b.parquet",
+      "sha256": "862bedb11526fce26ca9ca99c77938812002547e55310295dc5342b784295ee5"
+    },
+    {
+      "bytes": 5884,
+      "path": "stage0_gate_q3b_olmo1b_verdicts.json",
+      "sha256": "f3ab4039c28844e9ec52591230ce15735f135527e7edf6da378ae62d230806fc"
+    }
+  ],
+  "metadata": {
+    "pair": "qwen25_3b <-> olmo2_1b",
+    "stage": "stage0_gate_q3b_olmo1b"
+  }
+}

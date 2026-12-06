@@ -1,0 +1,37 @@
+{
+  "files": [
+    {
+      "bytes": 457471,
+      "path": "vocab_split.json",
+      "sha256": "d764597b85fc43685930d38b0d1a672184a21fca1489280fd7c3a6f029b61329"
+    },
+    {
+      "bytes": 350511,
+      "path": "vocab_split_small.json",
+      "sha256": "244f6b078161ad2bfa12da74ab114542d6c8f8e4392b8ff782ba75551aabc70e"
+    },
+    {
+      "bytes": 347761,
+      "path": "wikitext103_passages.json",
+      "sha256": "5fe20a63a14e4744a2999d87e0199d1bbcb3ca39bd96fe7bd442c627e8b0d24b"
+    },
+    {
+      "bytes": 5300100,
+      "path": "eval_spine_9000.parquet",
+      "sha256": "5b96465803e17c216d4cd888a0a608b4bbd4cb2ae291542bbc1a5807432aa1b0"
+    },
+    {
+      "bytes": 556139,
+      "path": "stage0_pilot_600.parquet",
+      "sha256": "d9b80db952ebd57b186f4039363641deb8b23af912f5978228d7c8a1a5456be8"
+    },
+    {
+      "bytes": 1149,
+      "path": "stage0_burst_a_summary.json",
+      "sha256": "b3526a106eeefeb3dea0acf3e08653913e4839790acf4f845382d33867e5f400"
+    }
+  ],
+  "metadata": {
+    "stage": "stage0_burst_a_verified_9000"
+  }
+}

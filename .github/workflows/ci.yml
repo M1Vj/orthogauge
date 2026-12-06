@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - "feat/**"
+  pull_request:
+    branches:
+      - main
+      - "feat/**"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-audit:
+    name: Tests, Privacy & Manifest Verification (Python 3.12)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (full history for privacy audit)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install minimal CPU test dependencies and editable package
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.6.0"
+          python3 -m pip install \
+            "numpy>=1.26.0" \
+            "scipy>=1.12.0" \
+            "scikit-learn>=1.4.0" \
+            "pandas>=2.2.0" \
+            "pyyaml>=6.0.0" \
+            "ijson>=3.3.0" \
+            "pytest>=8.0.0"
+          python3 -m pip install --no-deps -e .
+
+      - name: Run unit test suite
+        run: pytest -q
+
+      - name: Run privacy and secret audit
+        run: python3 scripts/audit_privacy.py
+
+      - name: Verify committed result manifests
+        run: python3 scripts/verify_manifests.py
+
+      - name: Verify paper and README numbers (strict mode)
+        run: python3 scripts/verify_paper_numbers.py

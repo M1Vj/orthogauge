@@ -1,0 +1,17 @@
+{
+  "files": [
+    {
+      "bytes": 193006539,
+      "path": "j_smollm2_1p7b_l87.pt",
+      "sha256": "1611a73e1cb5b89dceac4cf9d1c79d4c731db9a1d71132ce46280c8b44d4880e"
+    },
+    {
+      "bytes": 706,
+      "path": "j_smollm2_1p7b_l87_metrics.json",
+      "sha256": "96f38adff50282be980ca86b26c20de365ef64d566650f056dfa0d5736944413"
+    }
+  ],
+  "metadata": {
+    "tag": "j_smollm2_1p7b_l87"
+  }
+}

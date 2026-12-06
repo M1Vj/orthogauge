@@ -1,0 +1,17 @@
+{
+  "files": [
+    {
+      "bytes": 193006499,
+      "path": "j_olmo2_1b_l87.pt",
+      "sha256": "bf3f3c6fb3aa12094ce2ebaa3353c7719441aa759f5a14f3e53f93c87a9b649c"
+    },
+    {
+      "bytes": 692,
+      "path": "j_olmo2_1b_l87_metrics.json",
+      "sha256": "ae5ad574a7878b510220b41fd6bdbfb781a6451a3b0e4bdaa615ffe7be959a33"
+    }
+  ],
+  "metadata": {
+    "tag": "j_olmo2_1b_l87"
+  }
+}
