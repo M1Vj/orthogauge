@@ -1,0 +1,18 @@
+{
+  "files": [
+    {
+      "bytes": 812666,
+      "path": "stage0_scores_600_olmo1b_smol.parquet",
+      "sha256": "0c90045fd285fd40c3d55c734088ce929d719674b22aa0780cb77ff2a36e0e6e"
+    },
+    {
+      "bytes": 5922,
+      "path": "stage0_gate_olmo1b_smol_verdicts.json",
+      "sha256": "e32d0b1fabba2c61e12d28bd5e0d074db027b420200027abb948ae5d5d34431c"
+    }
+  ],
+  "metadata": {
+    "pair": "olmo2_1b <-> smollm2_1p7b",
+    "stage": "stage0_gate_olmo1b_smol"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "files": [
+    {
+      "bytes": 186109,
+      "path": "stage0_analysis_3family.json",
+      "sha256": "6bf7bfd43d1be6ab2be7c980648062f9aa8348c85cee5590cc8126458fa9e751"
+    },
+    {
+      "bytes": 31169,
+      "path": "stage0_tables_3family.md",
+      "sha256": "89aedc052803479648bcf3ccefaaa5d5b606db1d7773ef29ba407db88c767f2b"
+    }
+  ],
+  "metadata": {
+    "n_boot": 10000,
+    "pairs": [
+      "q3b_smol",
+      "q3b_olmo1b",
+      "olmo1b_smol"
+    ],
+    "stage": "statistical_synthesis"
+  }
+}
