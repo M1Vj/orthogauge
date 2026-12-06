@@ -103,16 +103,19 @@ Consider an observer causal transformer $`M`$ with hidden width $`d_M`$, $`L`$ d
 
 As in `arXiv:2611.33304v1` (App. R, Eqs. S1–S2), let final normalization act as
 
-$$\mathrm{norm}(h_L) = \frac{g \odot P h_L}{\sigma(h_L)} + b,$$
-
+```math
+\mathrm{norm}(h_L) = \frac{g \odot P h_L}{\sigma(h_L)} + b,
+```
 where $`P = I`$ if the model uses RMSNorm (`Qwen2.5`, `OLMo-2`, `Mistral`, `SmolLM2`), and $`P = I - \frac{1}{d_M}\mathbf{1}\mathbf{1}^\top`$ if LayerNorm is used (`Falcon-7B`). The scale vector is $`g \in \mathbb{R}^{d_M}`$ and the bias is $`b \in \mathbb{R}^{d_M}`$. Folding the linear part of normalization into unembedding row $`w_t`$ yields the **effective readout vector**
 
-$$u_t^{(M)} = P\!\left(g \odot w_t\right) \in \mathbb{R}^{d_M}, \qquad z_t = \frac{\big(u_t^{(M)}\big)^\top h_L}{\sigma(h_L)} + w_t^\top b.$$
-
+```math
+u_t^{(M)} = P\!\left(g \odot w_t\right) \in \mathbb{R}^{d_M}, \qquad z_t = \frac{\big(u_t^{(M)}\big)^\top h_L}{\sigma(h_L)} + w_t^\top b.
+```
 The offline context-averaged Jacobian operator at depth $`\ell`$ (`arXiv:2611.33304v1`, Eqs. 1–2) is
 
-$$J_\ell^{(M)} = \mathbb{E}_{x, p}\!\left[\sum_{p' \ge p} \frac{\partial h_{L, p'}}{\partial h_{\ell, p}}\right] \in \mathbb{R}^{d_M \times d_M}, \qquad v_t^{(M)} = \big(J_\ell^{(M)}\big)^\top u_t^{(M)}.$$
-
+```math
+J_\ell^{(M)} = \mathbb{E}_{x, p}\!\left[\sum_{p' \ge p} \frac{\partial h_{L, p'}}{\partial h_{\ell, p}}\right] \in \mathbb{R}^{d_M \times d_M}, \qquad v_t^{(M)} = \big(J_\ell^{(M)}\big)^\top u_t^{(M)}.
+```
 **Computational Scope and Batched Extraction (P0-4).** Exact $`J_\ell^{(M)}`$ is computed by averaging row-wise vector-Jacobian products over `128` WikiText-103 128-token passages (or `64` passages for auxiliary/smaller sweep checkpoints when appropriate), using `torch.autograd.grad(..., is_grads_batched=True)`. This runs in cotangent chunks of `64` and passage microbatches of `16`. Computations accumulate in `float64` precision before casting to `float32`. However, the computational cost of exact 7B extraction at shallow $`20\%`$ depth exceeds atomic burst limits, running at $`\approx 733`$–$`1{,}466`$ PFLOPs per model. Hence, primary depth evaluation is aligned strictly on $`\ell \in \{53\%, 87\%\}`$ (with $`87\%`$ as the primary Stage-0 depth).
 
 ### 3.2 Orthogonal and Shrinkage-Whitened Procrustes Maps (P1-1)
@@ -124,8 +127,9 @@ Build $`\mathcal{F}`$-centered J-lens anchor matrices $`\tilde{X}_A \in \mathbb{
 1. **Plain Orthogonal Procrustes Default ($`\eta = 1.0`$, P1-1):** Computing the thin SVD $`U \Sigma V^\top = \tilde{Y}_B^\top \tilde{X}_A`$ produces $`R_{A \to B} = U V^\top \in \mathbb{R}^{d_B \times d_A}`$ and $`R_{B \to A} = R_{A \to B}^\top`$. Plain orthogonal Procrustes has zero hyperparameters and avoids inverting poorly conditioned anchor covariances when $`|\mathcal{F}| / d_B`$ is moderate (such as $`6000/4096 = 1.46`$), preventing amplification of low-variance directions occupied by static-stripped contextual residuals.
 2. **Shrinkage-Whitened Procrustes Ablation ($`\eta \ge 0.1`$ floor, P1-1):** Given sample covariances $`S_A = \frac{1}{|\mathcal{F}|}\tilde{X}_A^\top \tilde{X}_A`$, $`S_B = \frac{1}{|\mathcal{F}|}\tilde{Y}_B^\top \tilde{Y}_B`$, and shrunk covariances $`C_A = (1 - \eta) S_A + \eta \frac{\mathrm{tr}(S_A)}{d_A} I`$, $`C_B = (1 - \eta) S_B + \eta \frac{\mathrm{tr}(S_B)}{d_B} I`$ (under the stability floor $`\eta \ge 0.1`$), we compute $`U_w \Sigma_w V_w^\top = (\tilde{Y}_B C_B^{-1/2})^\top (\tilde{X}_A C_A^{-1/2})`$ and define $`R_w = U_w V_w^\top`$:
 
-$$W_{A \to B} = C_B^{1/2} R_w C_A^{-1/2}, \qquad W_{B \to A} = C_A^{1/2} R_w^\top C_B^{-1/2}.$$
-
+```math
+W_{A \to B} = C_B^{1/2} R_w C_A^{-1/2}, \qquad W_{B \to A} = C_A^{1/2} R_w^\top C_B^{-1/2}.
+```
 The hyperparameter $`\eta \in [0.1, 1.0)`$ is chosen exclusively on stem-disjoint held-out word cosine $`\mathcal{V}_{\mathrm{val}}`$, never on detection labels.
 3. **Shuffled-Word Null Rotation ($`R_{A \to B}^{\mathrm{shuf}}`$):** Obtained identically after randomly permuting the rows of $`\tilde{Y}_B`$ before SVD. This keeps the exact matrix spectrum and dimensionality while destroying cross-family lexical alignment.
 
@@ -135,14 +139,16 @@ Disjoint tokenizers $`\mathcal{T}_A, \mathcal{T}_B`$ break down the same UTF-8 d
 
 Define the unnormalized span readout functional $`\Phi_{S_m}^A = \sum_{j=1}^{k_A} (u_{a_j}^A)^\top h_{L, t_j^A - 1}^A`$ and its **span-boundary Jacobian pullback**:
 
-$$g_{A,m}^{\mathrm{span}}(x) = \nabla_{h_{\ell, p_m^A}^A} \Phi_{S_m}^A = \sum_{j=1}^{k_A} \left(\frac{\partial h_{L, t_j^A - 1}^A}{\partial h_{\ell, p_m^A}^A}\right)^\top u_{a_j}^A \in \mathbb{R}^{d_A}.$$
-
+```math
+g_{A,m}^{\mathrm{span}}(x) = \nabla_{h_{\ell, p_m^A}^A} \Phi_{S_m}^A = \sum_{j=1}^{k_A} \left(\frac{\partial h_{L, t_j^A - 1}^A}{\partial h_{\ell, p_m^A}^A}\right)^\top u_{a_j}^A \in \mathbb{R}^{d_A}.
+```
 **Why 2D Static Stripping Fails on Multi-Token Spans (P0-2).** In $`g_{A,m}^{\mathrm{span}}(x)`$, **only the $`j=1`$ term ($`t_1^A - 1 = p_m^A`$) contains the residual skip identity $`I`$**. All $`j \ge 2`$ ($`t_j^A - 1 > p_m^A`$) terms are strictly cross-position attention and contain zero identity matrix $`I`$. If a network is a pure skip network ($`J_{\ell \to L} = I`$), then $`g_{A,m}^{\mathrm{span}} = u_{a_1}^A`$ rather than the summed vector $`\bar{u}_m^A = \sum_{j=1}^{k_A} u_{a_j}^A`$. Projecting orthogonal only to the 2D subspace $`\mathrm{span}(\bar{u}_m^A, \bar{v}_m^A)`$ leaks **$`71.1\%`$** of $`\|u_{a_1}^A\|_2`$ at $`k_A = 2`$ and **$`82.1\%`$** at $`k_A = 3`$ (seeded `float64` verification at $`d = 4096`$, matching the isotropic expectation $`\sqrt{1 - 1/k} = 70.7\%`$ and $`81.6\%`$). Tokenizer-fertility confounds are thus introduced whenever $`k_A \neq k_B`$.
 
 **Exact Rank-Revealing Full Static Subspace Stripping (P0-2 Fix).** Construct the full static span matrix $`B_m^A = [u_{a_1}^A, \dots, u_{a_{k_A}}^A, v_{a_1}^A, \dots, v_{a_{k_A}}^A] \in \mathbb{R}^{d_A \times 2k_A}`$. We compute its rank-revealing thin SVD (equivalent to pivoted QR on full-rank subsets), which stays numerically exact when $`J = I`$ makes $`u_{a_j} = v_{a_j}`$ or when subwords repeat. Singular vectors with $`\sigma_i > 10^{-10}\,\sigma_1`$ are retained to obtain orthonormal columns $`Q_m^A \in \mathbb{R}^{d_A \times r_m}`$ ($`r_m \le 2k_A \ll d_A`$). The projection is then performed in `float64`:
 
-$$g_{A,m}^\perp(x) = g_{A,m}^{\mathrm{span}}(x) - Q_m^A (Q_m^A)^\top g_{A,m}^{\mathrm{span}}(x).$$
-
+```math
+g_{A,m}^\perp(x) = g_{A,m}^{\mathrm{span}}(x) - Q_m^A (Q_m^A)^\top g_{A,m}^{\mathrm{span}}(x).
+```
 **Proposition (Exact Zero Pure-Skip Leakage).** *For every span length $`k_A \ge 1`$, every pure skip network ($`J_{\ell \to L} = I`$), and any repeated or distinct span tokens, $`g_{A,m}^{\mathrm{span}} = u_{a_1}^A \in \mathrm{col}(B_m^A) = \mathrm{col}(Q_m^A)`$. Thus, $`\|g_{A,m}^\perp\|_2 = 0`$ identically.*
 
 ### 3.4 The Two-Tier Zero-Shot Detector and Mandatory Controls
@@ -153,8 +159,9 @@ With a fixed, document-independent probe bank $`\mathcal{P}`$ of $`N = 512`$ sha
 
 To prevent rank-1 topic collapse while avoiding an $`O(d^3)`$ matrix square root per document, we word-center $`\bar{V}_A = V_A - \mathbf{1}\bar{v}_A^\top`$ and position-center $`H_c^A = H_\ell^A - \mathbf{1}\bar{h}_\ell^{A\top}`$. We then project out the top-1 right singular vector $`e_1`$ of $`H_c^A`$ to obtain $`H_{\perp 1}^A = H_c^A - (H_c^A e_1) e_1^\top`$. Next, we form the shrunk hidden covariance $`\tilde{\Sigma}_h^A(x) = (1 - \beta)\Sigma_{\perp 1}^A + \beta \frac{\mathrm{tr}(\Sigma_{\perp 1}^A)}{d_A} I`$, where $`\Sigma_{\perp 1}^A = \frac{1}{T_A - 1}(H_{\perp 1}^A)^\top H_{\perp 1}^A`$ and $`\beta = 0.05`$. Setting $`Z_A = \bar{V}_A (H_{\perp 1}^A)^\top \in \mathbb{R}^{N \times T_A}`$, we compute the exact Gram matrix in $`O(N T_A d_A + N^2 T_A)`$ time (or $`O(N^2 d_A)`$ for the isotropic shrinkage term):
 
-$$G_S^A(x) = \bar{V}_A \tilde{\Sigma}_h^A(x) \bar{V}_A^\top = \frac{1 - \beta}{T_A - 1} Z_A Z_A^\top + \beta \frac{\mathrm{tr}(\Sigma_{\perp 1}^A)}{d_A} \bar{V}_A \bar{V}_A^\top, \qquad K_S^A(x)[s, t] = \frac{G_S^A(x)_{st}}{\sqrt{G_S^A(x)_{ss}\, G_S^A(x)_{tt}}}.$$
-
+```math
+G_S^A(x) = \bar{V}_A \tilde{\Sigma}_h^A(x) \bar{V}_A^\top = \frac{1 - \beta}{T_A - 1} Z_A Z_A^\top + \beta \frac{\mathrm{tr}(\Sigma_{\perp 1}^A)}{d_A} \bar{V}_A \bar{V}_A^\top, \qquad K_S^A(x)[s, t] = \frac{G_S^A(x)_{st}}{\sqrt{G_S^A(x)_{ss}\, G_S^A(x)_{tt}}}.
+```
 Based on exact unbiased HSIC-based debiased CKA (`dCKA`, Song et al., 2012; `arXiv:2611.33304v1`, Eq. 4), we compute:
 
 1. **Primary `Doc-KS-Lift`:** $`S_{\mathrm{C3a}}(x) = \mathrm{dCKA}\!\big(K_S^A(x), K_S^B(x)\big) - \mathrm{dCKA}\!\big(K_{U, h_\ell}^A(x), K_{U, h_\ell}^B(x)\big)`$. Here, $`K_{U, h_\ell}`$ replaces $`V`$ with static $`U`$ ($`J = I`$) on the identical hidden states $`H_\ell`$.
@@ -165,8 +172,9 @@ Based on exact unbiased HSIC-based debiased CKA (`dCKA`, Song et al., 2012; `arX
 
 Generally, directional cosine $`\cos(W_{A \to B} g_A^\perp, g_B^\perp)`$ is asymmetric for rectangular observer widths $`d_A \neq d_B`$ (such as `Qwen2.5-7B` $`d_A = 3584`$ vs. `OLMo-2-1124-7B` $`d_B = 4096`$). Following P1-1, we symmetrize across both map directions and compare unit-normalized static-stripped pullbacks (eliminating J-lens loudness confounds, `arXiv:2611.38349v1`):
 
-$$S_{\mathrm{C1}}(x) = \frac{1}{2M} \sum_{m=1}^M \left[ \cos\!\Big(W_{A \to B}\, g_{A,m}^\perp(x),\; g_{B,m}^\perp(x)\Big) + \cos\!\Big(g_{A,m}^\perp(x),\; W_{B \to A}\, g_{B,m}^\perp(x)\Big) \right],$$
-
+```math
+S_{\mathrm{C1}}(x) = \frac{1}{2M} \sum_{m=1}^M \left[ \cos\!\Big(W_{A \to B}\, g_{A,m}^\perp(x),\; g_{B,m}^\perp(x)\Big) + \cos\!\Big(g_{A,m}^\perp(x),\; W_{B \to A}\, g_{B,m}^\perp(x)\Big) \right],
+```
 using plain orthogonal Procrustes ($`W_{A \to B} = R_{A \to B}`$, $`\eta = 1.0`$) as our zero-hyperparameter default, while ablating shrinkage-whitened maps ($`\eta \ge 0.1`$) and strict single-token spans ($`k_A = k_B = 1`$). Combined zero-shot `ORTHOGAUGE-Full` standardizes $`S_{\mathrm{C1}}`$ and $`S_{\mathrm{C3a}}`$ strictly using mean and standard deviation $`(\mu_{\mathrm{hum}}, \sigma_{\mathrm{hum}})`$ estimated on unlabeled human dev texts. In addition, H1/H3 sign orientations are frozen independently on the dev fold.
 
 #### Mechanistic Companion Diagnostics
@@ -174,8 +182,9 @@ using plain orthogonal Procrustes ($`W_{A \to B} = R_{A \to B}`$, $`\eta = 1.0`$
 - **Rotation-Free `Local-Gram-CKA` ($`S_{\mathrm{C3b}}`$):** We first document-mean-center each static-stripped span pullback, $`\bar{g}_{A,m}^\perp = g_{A,m}^\perp - \frac{1}{M}\sum_{n=1}^M g_{A,n}^\perp`$ (and analogously for $`B`$), before unit $`L_2`$-normalization to form the within-document $`M \times M`$ cosine Gram matrix $`K_{\mathrm{doc}}^A(x)[m, n] = \cos(\bar{g}_{A,m}^\perp, \bar{g}_{A,n}^\perp)`$, scored by $`\mathrm{dCKA}(K_{\mathrm{doc}}^A(x), K_{\mathrm{doc}}^B(x))`$. Document mean-centering precedes unit $`L_2`$-normalization (so row normalization breaks exact zero row/column means on $`K_{\mathrm{doc}}`$), while double U-centering takes place inside `dCKA`'s unbiased HSIC estimator rather than on the cosine Gram matrix itself. Comparing $`S_{\mathrm{C3b}}`$ against $`S_{\mathrm{C1}}`$ distinguishes local document-specific rotational agreement ($`\exists R(x)`$) from global Platonic agreement ($`R(x) = R_{A \to B}`$).
 - **Single-Model `NL-J-Decomp` ($`S_{\mathrm{C2}}`$, P1-1):** Strips the diagonal skip identity $`\Delta g_{\ell,t}(x) = (J_{\ell \to L}^{\mathrm{diag}}(x; t) - I)^\top u_{x_{t+1}}`$, $`\Delta v_{x_{t+1}} = (J_\ell^{\mathrm{ref}} - I)^\top u_{x_{t+1}}`$ (where $`J_\ell^{\mathrm{ref}}`$ denotes the offline context-averaged diagonal reference Jacobian written $`J_\ell^{\mathrm{diag}}`$ in `PREREGISTRATION.md`). It then subtracts explicit operator typicality $`\rho_{\mathrm{op}}(x, t) = \cos\!\big((J_{\ell \to L}^{\mathrm{diag}}(x; t) - I)^\top u_{\mathrm{null}},\; (J_\ell^{\mathrm{ref}} - I)^\top u_{\mathrm{null}}\big)`$ measured on a fixed Rademacher probe $`u_{\mathrm{null}} = \sum_{w \in \mathcal{P}} \epsilon_w \hat{u}_w`$:
 
-$$S_{\mathrm{C2}}(x) = \frac{1}{T - 1}\sum_{t=1}^{T-1}\Big[\cos\!\big(\Delta g_{\ell,t}(x),\; \Delta v_{x_{t+1}}\big) - \rho_{\mathrm{op}}(x, t)\Big].$$
-
+```math
+S_{\mathrm{C2}}(x) = \frac{1}{T - 1}\sum_{t=1}^{T-1}\Big[\cos\!\big(\Delta g_{\ell,t}(x),\; \Delta v_{x_{t+1}}\big) - \rho_{\mathrm{op}}(x, t)\Big].
+```
 ### 3.5 Theorem 1: Tangent Fiber Independence and Kernel Invariance (P0-3)
 
 **Theorem 1 (Zero-Order vs. First-Order Fiber Separation & Exact Kernel Invariance).**  
@@ -194,12 +203,14 @@ While naively looping over spans to evaluate $`g_{A,m}^{\mathrm{span}}(x)`$ for 
 **Theorem 2 (Exact Single-Pass Left-Shifted Predictor-Position Pullback).**  
 *First detach the layer-$`\ell`$ hidden state (`h_l = h_l.detach().requires_grad_(True)`). With disjoint predicted token index spans $`S_m = (t_1, \dots, t_{k_m})`$ ($`t_j \in \{1, \dots, T - 1\}`$), construct the **left-shifted predictor-position partition** (P0-1):*
 
-$$\tilde{S}_m = \{t_1 - 1, \dots, t_{k_m} - 1\} = \{p_m, \dots, p_m + k_m - 1\}, \qquad m = 1, \dots, M,$$
-
+```math
+\tilde{S}_m = \{t_1 - 1, \dots, t_{k_m} - 1\} = \{p_m, \dots, p_m + k_m - 1\}, \qquad m = 1, \dots, M,
+```
 *and assign any uncovered prefix positions along with the unused trailing position $`T - 1`$ to unique isolated singleton blocks. Set $`M_{\mathrm{same}}[t, s] = \mathbb{I}[\mathrm{block}(t) = \mathrm{block}(s)]`$. For each suffix attention layer $`k \in \{\ell + 1, \dots, L\}`$, replace causal attention at query position $`t`$ with the span-block-detached operator:*
 
-$$s_{t, s} = \begin{cases} q_t^\top \mathrm{sg}(k_s) / \sqrt{d_k}, & s \le t \text{ and } M_{\mathrm{same}}[t, s] = 0, \\ q_t^\top k_s / \sqrt{d_k}, & s \le t \text{ and } M_{\mathrm{same}}[t, s] = 1, \end{cases} \qquad o_t = \sum_{s \le t,\, M_{\mathrm{same}}[t, s]=0} \alpha_{t, s}\, \mathrm{sg}(v_s) + \sum_{s \le t,\, M_{\mathrm{same}}[t, s]=1} \alpha_{t, s}\, v_s.$$
-
+```math
+s_{t, s} = \begin{cases} q_t^\top \mathrm{sg}(k_s) / \sqrt{d_k}, & s \le t \text{ and } M_{\mathrm{same}}[t, s] = 0, \\ q_t^\top k_s / \sqrt{d_k}, & s \le t \text{ and } M_{\mathrm{same}}[t, s] = 1, \end{cases} \qquad o_t = \sum_{s \le t,\, M_{\mathrm{same}}[t, s]=0} \alpha_{t, s}\, \mathrm{sg}(v_s) + \sum_{s \le t,\, M_{\mathrm{same}}[t, s]=1} \alpha_{t, s}\, v_s.
+```
 *Finally, differentiating the single scalar objective $`\Phi(x) = \sum_{m=1}^M \sum_{j=1}^{k_m} u_{a_{m,j}}^\top h_{L, t_{m,j} - 1}`$ with respect to $`h_\ell`$ results in:*
 
 1. **Bitwise-Identical Forward Pass (Eager Attention):** *All suffix layer activations $`h_{k,t}`$ ($`k \in \{\ell + 1, \dots, L\}`$) are bitwise equal to un-detached eager causal attention outputs (same `float32`/`float64` softmax accumulation), because $`\mathrm{sg}(\cdot)`$ is the identity in the forward pass; relative to fused FlashAttention/SDPA in `float16`, standard kernel rounding differs by `~1.5e-3`–`2.4e-3` (Table 5).*
@@ -213,8 +224,9 @@ $$s_{t, s} = \begin{cases} q_t^\top \mathrm{sg}(k_s) / \sqrt{d_k}, & s \le t \te
 
 **Memory-Efficient Custom Autograd Backend (P1-2).** As fused FlashAttention/SDPA is incapable of applying per-pair $`\mathrm{sg}(k_s, v_s)`$, we register `orthogauge_span_detached` in HuggingFace `ALL_ATTENTION_FUNCTIONS`. This runs cleanly after `OLMo-2`'s `q_norm`/`k_norm`/RoPE operations and handles GQA `repeat_kv`. Prefix layers ($`\le \ell`$) use native `scaled_dot_product_attention`. Suffix layers ($`> \ell`$) call a custom `torch.autograd.Function` which stores only $`(q, k, v, A, M_{\mathrm{same}})`$ and performs backward computation via:
 
-$$dA = dO\, v^\top, \quad dV = (A \odot M_{\mathrm{same}})^\top dO, \quad dS = A \odot \big(dA - \textstyle\sum_{s'} A dA\big), \quad dQ = dS\, k \cdot \gamma, \quad dK = (dS \odot M_{\mathrm{same}})^\top q \cdot \gamma,$$
-
+```math
+dA = dO\, v^\top, \quad dV = (A \odot M_{\mathrm{same}})^\top dO, \quad dS = A \odot \big(dA - \textstyle\sum_{s'} A dA\big), \quad dQ = dS\, k \cdot \gamma, \quad dK = (dS \odot M_{\mathrm{same}})^\top q \cdot \gamma,
+```
 with softmax accumulation in `float32`/`float64` precision and a sequence cap of `max_length = 512` (`1024` ablation).
 
 ---
