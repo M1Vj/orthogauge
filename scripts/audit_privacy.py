@@ -38,7 +38,12 @@ PATTERNS = [
 ]
 
 NOREPLY_EMAIL_RE = re.compile(
-    r"^[A-Za-z0-9._%+\-]+@" + re.escape("users.noreply.github.com") + r"$",
+    r"^(?:[A-Za-z0-9._%+\-]+@"
+    + re.escape("users.noreply.github.com")
+    + r"|noreply"
+    + "@"
+    + re.escape("github.com")
+    + r")$",
     re.IGNORECASE,
 )
 COMMIT_SHA_RE = re.compile(r"^commit ([0-9a-f]{40})\b")
