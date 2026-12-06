@@ -224,17 +224,23 @@ def check_math_delimiters(doc_label: str, text: str, res: CheckResult, verbose: 
             )
             inline_errors += 1
 
-        # Flag suspicious bare currency `$` followed by digits + space/punctuation outside math
+        # Flag suspicious empty math spans and bare unescaped `%` inside math
         for idx_d in range(0, len(dollars) - 1, 2):
             inner = outside_text[dollars[idx_d] + 1 : dollars[idx_d + 1]]
             if not inner.strip():
                 res.fail(f"{doc_label}:{lineno} empty inline math '$$'/'$ $' span")
                 inline_errors += 1
+            if re.search(r"(?<!\\)%", inner):
+                res.fail(
+                    f"{doc_label}:{lineno} bare unescaped '%' inside inline math "
+                    f"${inner}$ (escape as '\\%' or move '%' outside math)"
+                )
+                inline_errors += 1
 
     if in_display:
         res.fail(f"{doc_label}:{display_open_line} unclosed display math '$$' block")
     elif inline_errors == 0:
-        res.ok(f"{doc_label}: balanced '$$' display and '$' inline math delimiters", verbose)
+        res.ok(f"{doc_label}: balanced '$$' display and '$' inline math delimiters (zero bare '%' in math)", verbose)
 
 
 def check_links_and_paths(
@@ -303,6 +309,42 @@ def _extract_first_number(cell: str) -> Optional[float]:
     if not m:
         return None
     return float(m.group(0).replace(",", ""))
+
+
+def _extract_all_numbers(cell: str) -> List[float]:
+    cleaned = cell.replace("`", "").replace("**", "").strip()
+    return [float(m.group(0).replace(",", "")) for m in NUM_RE.finditer(cleaned)]
+
+
+def _check_close_pval(
+    label: str,
+    reported: Optional[float],
+    expected: float,
+    res: CheckResult,
+    verbose: bool,
+) -> None:
+    """Verify p-values (including scientific notation like 8.69e-10 or 4-decimal floats)."""
+    if reported is None or not math.isfinite(reported):
+        res.fail(f"{label}: could not parse p-value (expected {expected:.4g})")
+        return
+    abs_err = abs(reported - expected)
+    if expected < 1e-3:
+        rel_err = abs_err / max(abs(expected), 1e-30)
+        if rel_err > 0.025:
+            res.fail(
+                f"{label}: p-value mismatch reported={reported:.4g} vs manifest={expected:.4g} "
+                f"(rel_err={rel_err:.4f})"
+            )
+        else:
+            res.ok(f"{label}: p={reported:.4g} == manifest={expected:.4g}", verbose)
+    else:
+        if abs_err > 0.0006:
+            res.fail(
+                f"{label}: p-value mismatch reported={reported:.4g} vs manifest={expected:.4g} "
+                f"(abs_err={abs_err:.6g})"
+            )
+        else:
+            res.ok(f"{label}: p={reported:.4g} == manifest={expected:.4g}", verbose)
 
 
 def _check_close(
@@ -683,6 +725,408 @@ def verify_burst_a_counts(
             res.fail(f"{doc_label}: expected pilot split '{dev_n} dev / {gate_n} gate' not found")
 
 
+REQUIRED_FIGURES = (
+    "fig1_cross_family_geometry.png",
+    "fig2_theorem2_vjp_verification.png",
+    "fig3_stage0_killgate_and_isoppl.png",
+    "fig4_esl_fpr_and_strata.png",
+)
+
+
+def verify_figures_and_disclosure(
+    repo_root: Path,
+    doc_rel: str,
+    text: str,
+    res: CheckResult,
+    verbose: bool,
+) -> None:
+    """Verify prominent AI disclosure and all 4 embedded publication figures."""
+    if "## AI Involvement & Transparency Disclosure" in text:
+        res.ok(f"{doc_rel}: prominent AI Involvement & Transparency Disclosure present", verbose)
+    else:
+        res.fail(f"{doc_rel}: missing '## AI Involvement & Transparency Disclosure' section")
+
+    expected_prefix = "figures/" if doc_rel.startswith("paper/") else "paper/figures/"
+    embed_re = re.compile(r"!\[[^\]]*\]\(([^)\s]+)\)")
+    embedded = {m.group(1).strip() for m in embed_re.finditer(text)}
+    for fig in REQUIRED_FIGURES:
+        rel_fig = f"{expected_prefix}{fig}"
+        disk_fig = repo_root / "paper" / "figures" / fig
+        if not disk_fig.is_file():
+            res.fail(f"{doc_rel}: required figure missing on disk: paper/figures/{fig}")
+        elif rel_fig not in embedded:
+            res.fail(f"{doc_rel}: required figure not embedded via image syntax: {rel_fig}")
+        else:
+            res.ok(f"{doc_rel}: figure embedded & exists -> {rel_fig}", verbose)
+
+
+def _pass_fail_str(flag: bool) -> str:
+    return "PASS" if flag else "FAIL"
+
+
+def verify_stage0_paper_tables(
+    tables: Sequence[MdTable],
+    analysis: Dict[str, Any],
+    verdicts_by_pair: Dict[str, Dict[str, Any]],
+    tol: float,
+    res: CheckResult,
+    verbose: bool,
+) -> None:
+    """Strictly verify Stage-0 Kill-Gate Tables 7, 8, 9, 10, and 11 in paper/orthogauge.md."""
+    doc_label = "paper/orthogauge.md"
+    pair_order = ("q3b_smol", "q3b_olmo1b", "olmo1b_smol")
+    pair_tokens = {
+        "q3b_smol": ("Qwen2.5-3B", "SmolLM2-1.7B"),
+        "q3b_olmo1b": ("Qwen2.5-3B", "OLMo-2-0425-1B"),
+        "olmo1b_smol": ("OLMo-2-0425-1B", "SmolLM2-1.7B"),
+    }
+
+    # --- Table 7: Stage-0 Kill-Gate Verdict Summary ---
+    verdict_tab: Optional[MdTable] = None
+    for tab in tables:
+        if _find_col(tab.headers, ["stage-0", "decision"]) is not None and _find_col(tab.headers, ["tier 1"]) is not None:
+            verdict_tab = tab
+            break
+    if verdict_tab is None:
+        res.fail(f"{doc_label}: missing Stage-0 Kill-Gate Verdict Summary table (Table 7)")
+    else:
+        c_num = _find_col(verdict_tab.headers, ["numerical"])
+        c_t1 = _find_col(verdict_tab.headers, ["tier 1"])
+        c_t2 = _find_col(verdict_tab.headers, ["tier 2"])
+        c_sign = _find_col(verdict_tab.headers, ["sign"])
+        c_dec = _find_col(verdict_tab.headers, ["decision"])
+        for pkey in pair_order:
+            tok_a, tok_b = pair_tokens[pkey]
+            v = verdicts_by_pair[pkey]["pairs"][pkey]["verdict"]
+            matched = False
+            for lineno, cells in verdict_tab.rows:
+                if tok_a in cells[0] and tok_b in cells[0]:
+                    matched = True
+                    exp_num = _pass_fail_str(bool(v["numerical_gate"]["pass"]))
+                    if exp_num in cells[c_num]:
+                        res.ok(f"{doc_label}:{lineno} [{pkey}] numerical_gate={exp_num}", verbose)
+                    else:
+                        res.fail(f"{doc_label}:{lineno} [{pkey}] numerical_gate mismatch: {cells[c_num]!r} vs {exp_num}")
+
+                    t1 = v["tier1_S_C3a"]
+                    exp_t1 = f"{_pass_fail_str(t1['gate1_pass'])} / {_pass_fail_str(t1['gate2_pass'])} / {_pass_fail_str(t1['gate3_pass'])}"
+                    norm_t1 = cells[c_t1].replace("`", "").strip()
+                    if norm_t1 == exp_t1:
+                        res.ok(f"{doc_label}:{lineno} [{pkey}] tier1 G1/G2/G3={exp_t1}", verbose)
+                    else:
+                        res.fail(f"{doc_label}:{lineno} [{pkey}] tier1 G1/G2/G3 mismatch: {norm_t1!r} vs {exp_t1!r}")
+
+                    t2 = v["tier2_S_C1"]
+                    exp_t2 = f"{_pass_fail_str(t2['gate1_pass'])} / {_pass_fail_str(t2['gate2_pass'])} / {_pass_fail_str(t2['gate3_pass'])}"
+                    norm_t2 = cells[c_t2].replace("`", "").strip()
+                    if norm_t2 == exp_t2:
+                        res.ok(f"{doc_label}:{lineno} [{pkey}] tier2 G1/G2/G3={exp_t2}", verbose)
+                    else:
+                        res.fail(f"{doc_label}:{lineno} [{pkey}] tier2 G1/G2/G3 mismatch: {norm_t2!r} vs {exp_t2!r}")
+
+                    _check_close(
+                        f"{doc_label}:{lineno} [{pkey}] frozen_sign",
+                        _extract_first_number(cells[c_sign]),
+                        float(t2["frozen_sign"]),
+                        0.0005,
+                        res,
+                        verbose,
+                    )
+                    if v["decision"] in cells[c_dec]:
+                        res.ok(f"{doc_label}:{lineno} [{pkey}] decision={v['decision']}", verbose)
+                    else:
+                        res.fail(f"{doc_label}:{lineno} [{pkey}] decision mismatch: {cells[c_dec]!r} vs {v['decision']!r}")
+                    break
+            if not matched:
+                res.fail(f"{doc_label}: Table 7 missing row for {pkey}")
+
+    # --- Table 8: Frozen Out-of-Sample Gate Leaderboard (13 geometric/control/null methods x 3 pairs) ---
+    lb_tab: Optional[MdTable] = None
+    for tab in tables:
+        if (
+            _find_col(tab.headers, ["q3b_smol", "auroc"]) is not None
+            and _find_col(tab.headers, ["q3b_olmo1b", "auroc"]) is not None
+            and _find_col(tab.headers, ["olmo1b_smol", "auroc"]) is not None
+        ):
+            lb_tab = tab
+            break
+    if lb_tab is None:
+        res.fail(f"{doc_label}: missing 3-pair Frozen Gate Leaderboard table (Table 8)")
+    else:
+        required_methods = (
+            "S_C3a_doc_ks_lift",
+            "S_C3a_vs_hL",
+            "S_C1_orth",
+            "S_C1_whitened",
+            "S_C1_single_tok",
+            "S_C1_unproj",
+            "S_C3b_local_gram",
+            "K_U_h_L_logit_cov",
+            "K_U_h_ell_J_eq_I",
+            "H_space_procrustes",
+            "S_C1_rshuf",
+            "K_S_shuf_null",
+            "S_C3a_shuf_null",
+        )
+        col_map = {
+            pk: (
+                _find_col(lb_tab.headers, [pk, "auroc"]),
+                _find_col(lb_tab.headers, [pk, "iso-ppl"]),
+            )
+            for pk in pair_order
+        }
+        seen_methods = set()
+        for lineno, cells in lb_tab.rows:
+            mname = cells[0].replace("`", "").replace("**", "").strip()
+            if mname not in required_methods:
+                continue
+            seen_methods.add(mname)
+            for pk in pair_order:
+                c_auc, c_iso = col_map[pk]
+                md = analysis["pairs"][pk]["methods"][mname]
+                r_iso = analysis["pairs"][pk]["residualization_iso_ppl"][mname]
+
+                nums_auc = _extract_all_numbers(cells[c_auc])
+                if len(nums_auc) < 4:
+                    res.fail(f"{doc_label}:{lineno} [{pk}:{mname}] expected sign/auroc/ci_lo/ci_hi, got {cells[c_auc]!r}")
+                else:
+                    _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] dev_sign", nums_auc[0], float(md["dev_sign"]), 0.0005, res, verbose)
+                    _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] auroc", nums_auc[1], float(md["auroc"]), tol, res, verbose)
+                    _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] ci_lo", nums_auc[2], float(md["auroc_ci95"][0]), tol, res, verbose)
+                    _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] ci_hi", nums_auc[3], float(md["auroc_ci95"][1]), tol, res, verbose)
+
+                nums_iso = _extract_all_numbers(cells[c_iso])
+                if len(nums_iso) < 2:
+                    res.fail(f"{doc_label}:{lineno} [{pk}:{mname}] expected iso_resid + p, got {cells[c_iso]!r}")
+                else:
+                    _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] iso_resid_auroc", nums_iso[0], float(r_iso["iso_resid_auroc"]), tol, res, verbose)
+                    _check_close_pval(f"{doc_label}:{lineno} [{pk}:{mname}] iso_lrt_p", nums_iso[1], float(r_iso["iso_lrt_p"]), res, verbose)
+
+        for req_m in required_methods:
+            if req_m not in seen_methods:
+                res.fail(f"{doc_label}: Table 8 missing method row {req_m!r}")
+
+    # --- Table 9: Single-Model & Dual-Model Baselines ---
+    base_tab: Optional[MdTable] = None
+    for tab in tables:
+        if _find_col(tab.headers, ["qwen2.5-3b", "auroc"]) is not None and _find_col(tab.headers, ["olmo-2-0425-1b", "auroc"]) is not None:
+            base_tab = tab
+            break
+    if base_tab is None:
+        res.fail(f"{doc_label}: missing Single-Model Baselines table (Table 9)")
+    else:
+        baseline_map = {
+            "LAPD": "LAPD",
+            "IRM": "IRM",
+            "Binoculars": "Binoculars",
+            "Perplexity": "PPL",
+            "Lastde++": "Lastde",
+            "LEF": "LEF",
+            "DivEye": "DivEye",
+            "Fast-DetectGPT": "FastDetectGPT",
+            "PHD": "PHD",
+        }
+        fam_specs = (
+            ("qwen2.5-3b", "q3b_smol", "q3b"),
+            ("olmo-2-0425-1b", "q3b_olmo1b", "olmo1b"),
+            ("smollm2-1.7b", "q3b_smol", "smol"),
+        )
+        seen_base = set()
+        for lineno, cells in base_tab.rows:
+            matched_key = None
+            for label_tok, json_prefix in baseline_map.items():
+                if label_tok in cells[0]:
+                    matched_key = (label_tok, json_prefix)
+                    break
+            if matched_key is None:
+                continue
+            label_tok, json_prefix = matched_key
+            seen_base.add(label_tok)
+            for h_tok, pair_src, fam_sfx in fam_specs:
+                c_auc = _find_col(base_tab.headers, [h_tok, "auroc"])
+                c_fpr = _find_col(base_tab.headers, [h_tok, "fpr"])
+                md = analysis["pairs"][pair_src]["methods"][f"{json_prefix}_{fam_sfx}"]
+                na = _extract_all_numbers(cells[c_auc])
+                nf = _extract_all_numbers(cells[c_fpr])
+                if len(na) >= 3:
+                    _check_close(f"{doc_label}:{lineno} [{json_prefix}_{fam_sfx}] auroc", na[0], float(md["auroc"]), tol, res, verbose)
+                    _check_close(f"{doc_label}:{lineno} [{json_prefix}_{fam_sfx}] ci_lo", na[1], float(md["auroc_ci95"][0]), tol, res, verbose)
+                    _check_close(f"{doc_label}:{lineno} [{json_prefix}_{fam_sfx}] ci_hi", na[2], float(md["auroc_ci95"][1]), tol, res, verbose)
+                else:
+                    res.fail(f"{doc_label}:{lineno} [{json_prefix}_{fam_sfx}] malformed AUROC/CI cell: {cells[c_auc]!r}")
+                if len(nf) >= 3:
+                    _check_close(f"{doc_label}:{lineno} [{json_prefix}_{fam_sfx}] tpr_1pct", nf[0], float(md["tpr_1pct_fpr"]) * 100.0, 0.06, res, verbose)
+                    _check_close(f"{doc_label}:{lineno} [{json_prefix}_{fam_sfx}] nat_fpr", nf[1], float(md["ood_fpr_native_at_dev1pct"]) * 100.0, 0.06, res, verbose)
+                    _check_close(f"{doc_label}:{lineno} [{json_prefix}_{fam_sfx}] esl_fpr", nf[2], float(md["ood_fpr_esl_at_dev1pct"]) * 100.0, 0.06, res, verbose)
+                else:
+                    res.fail(f"{doc_label}:{lineno} [{json_prefix}_{fam_sfx}] malformed TPR/FPR cell: {cells[c_fpr]!r}")
+        for req_b in baseline_map:
+            if req_b not in seen_base:
+                res.fail(f"{doc_label}: Table 9 missing baseline row {req_b!r}")
+
+    # --- Table 10: Paired DeLong & Iso-PPL Nested Logistic LRTs ---
+    dl_tab: Optional[MdTable] = None
+    for tab in tables:
+        if _find_col(tab.headers, ["delong"]) is not None and _find_col(tab.headers, ["holm"]) is not None:
+            dl_tab = tab
+            break
+    if dl_tab is None:
+        res.fail(f"{doc_label}: missing Paired DeLong & Iso-PPL LRT table (Table 10)")
+    else:
+        dl_checked = 0
+        iso_checked = 0
+        for lineno, cells in dl_tab.rows:
+            pk = cells[0].replace("`", "").strip()
+            if pk not in analysis["pairs"]:
+                continue
+            comp = cells[1]
+            if comp.startswith("DeLong:"):
+                bt = re.findall(r"`([^`]+)`", comp)
+                if len(bt) >= 2:
+                    m1, m2 = bt[0], bt[1]
+                    dmatch = next(
+                        (d for d in analysis["pairs"][pk]["delong_tests"] if d["m1"] == m1 and d["m2"] == m2),
+                        None,
+                    )
+                    if dmatch is None:
+                        res.fail(f"{doc_label}:{lineno} [{pk}] DeLong pair not found in manifest: {m1} vs {m2}")
+                        continue
+                    dl_checked += 1
+                    _check_close(f"{doc_label}:{lineno} [{pk} {m1} vs {m2}] auc1", _extract_first_number(cells[2]), float(dmatch["auc1"]), tol, res, verbose)
+                    _check_close(f"{doc_label}:{lineno} [{pk} {m1} vs {m2}] auc2", _extract_first_number(cells[3]), float(dmatch["auc2"]), tol, res, verbose)
+                    _check_close(f"{doc_label}:{lineno} [{pk} {m1} vs {m2}] diff", _extract_first_number(cells[4]), float(dmatch["diff"]), tol, res, verbose)
+                    _check_close(f"{doc_label}:{lineno} [{pk} {m1} vs {m2}] z", _extract_first_number(cells[5]), float(dmatch["z"]), 0.015, res, verbose)
+                    _check_close_pval(f"{doc_label}:{lineno} [{pk} {m1} vs {m2}] p_value", _extract_first_number(cells[6]), float(dmatch["p_value"]), res, verbose)
+                    _check_close_pval(f"{doc_label}:{lineno} [{pk} {m1} vs {m2}] p_holm", _extract_first_number(cells[7]), float(dmatch["p_holm"]), res, verbose)
+            elif comp.startswith("Iso-PPL LRT:"):
+                bt = re.findall(r"`([^`]+)`", comp)
+                if len(bt) >= 2:
+                    mname = bt[0]
+                    raw_val = _extract_first_number(bt[1])
+                    r_iso = analysis["pairs"][pk]["residualization_iso_ppl"][mname]
+                    iso_checked += 1
+                    _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] iso_raw_auroc", raw_val, float(r_iso["iso_raw_auroc"]), tol, res, verbose)
+                    _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] iso_resid_auroc", _extract_first_number(cells[2]), float(r_iso["iso_resid_auroc"]), tol, res, verbose)
+                    _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] iso_lrt_stat", _extract_first_number(cells[4]), float(r_iso["iso_lrt_stat"]), 0.02, res, verbose)
+                    ci_nums = _extract_all_numbers(cells[5])
+                    if len(ci_nums) >= 2:
+                        _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] iso_ci_lo", ci_nums[0], float(r_iso["iso_resid_auroc_ci95"][0]), tol, res, verbose)
+                        _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] iso_ci_hi", ci_nums[1], float(r_iso["iso_resid_auroc_ci95"][1]), tol, res, verbose)
+                    _check_close_pval(f"{doc_label}:{lineno} [{pk}:{mname}] iso_lrt_p", _extract_first_number(cells[6]), float(r_iso["iso_lrt_p"]), res, verbose)
+        if dl_checked < 9 or iso_checked < 6:
+            res.fail(f"{doc_label}: Table 10 checked too few rows (DeLong={dl_checked}, Iso-PPL={iso_checked})")
+
+    # --- Table 11: Per-Stratum AI Detection & Native/ESL FPR ---
+    st_tab: Optional[MdTable] = None
+    for tab in tables:
+        if _find_col(tab.headers, ["clean", "ai"]) is not None and _find_col(tab.headers, ["esl", "fpr"]) is not None:
+            st_tab = tab
+            break
+    if st_tab is None:
+        res.fail(f"{doc_label}: missing Per-Stratum & ESL FPR table (Table 11)")
+    else:
+        st_checked = 0
+        for lineno, cells in st_tab.rows:
+            bt = re.findall(r"`([^`]+)`", cells[0])
+            if len(bt) == 2 and bt[0] in analysis["pairs"]:
+                pk, mname = bt[0], bt[1]
+            elif len(bt) == 1 and cells[0].startswith("Baseline:"):
+                pk, mname = "q3b_smol", bt[0]
+            else:
+                continue
+            md = analysis["pairs"][pk]["methods"][mname]
+            st = md["strata"]
+            st_checked += 1
+            _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] nat_fpr", _extract_first_number(cells[1]), float(md["ood_fpr_native_at_dev1pct"]) * 100.0, 0.06, res, verbose)
+            _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] esl_fpr", _extract_first_number(cells[2]), float(md["ood_fpr_esl_at_dev1pct"]) * 100.0, 0.06, res, verbose)
+            c_nums = _extract_all_numbers(cells[3])
+            p_nums = _extract_all_numbers(cells[4])
+            f_nums = _extract_all_numbers(cells[5])
+            if len(c_nums) >= 2 and len(p_nums) >= 2 and len(f_nums) >= 2:
+                _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] clean_all", c_nums[0], float(st["clean_ai_vs_all_hum"]), tol, res, verbose)
+                _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] clean_esl", c_nums[1], float(st["clean_ai_vs_esl_hum"]), tol, res, verbose)
+                _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] para_all", p_nums[0], float(st["paraphrase_ai_vs_all_hum"]), tol, res, verbose)
+                _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] para_esl", p_nums[1], float(st["paraphrase_ai_vs_esl_hum"]), tol, res, verbose)
+                _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] front_all", f_nums[0], float(st["frontier_chat_ai_vs_all_hum"]), tol, res, verbose)
+                _check_close(f"{doc_label}:{lineno} [{pk}:{mname}] front_esl", f_nums[1], float(st["frontier_chat_ai_vs_esl_hum"]), tol, res, verbose)
+            else:
+                res.fail(f"{doc_label}:{lineno} [{pk}:{mname}] malformed strata cells")
+        if st_checked < 12:
+            res.fail(f"{doc_label}: Table 11 checked too few rows ({st_checked})")
+
+
+def verify_stage0_readme_table(
+    tables: Sequence[MdTable],
+    analysis: Dict[str, Any],
+    verdicts_by_pair: Dict[str, Dict[str, Any]],
+    tol: float,
+    res: CheckResult,
+    verbose: bool,
+) -> None:
+    """Strictly verify the Stage-0 3-pair summary table in README.md."""
+    doc_label = "README.md"
+    pair_tokens = {
+        "q3b_smol": ("Qwen2.5-3B", "SmolLM2-1.7B"),
+        "q3b_olmo1b": ("Qwen2.5-3B", "OLMo-2-0425-1B"),
+        "olmo1b_smol": ("OLMo-2-0425-1B", "SmolLM2-1.7B"),
+    }
+    s0_tab: Optional[MdTable] = None
+    for tab in tables:
+        if _find_col(tab.headers, ["kill-gate", "verdict"]) is not None and _find_col(tab.headers, ["s_c3b_local_gram"]) is not None:
+            s0_tab = tab
+            break
+    if s0_tab is None:
+        res.fail(f"{doc_label}: missing Stage-0 3-family summary table")
+        return
+
+    for pkey, (tok_a, tok_b) in pair_tokens.items():
+        matched = False
+        p = analysis["pairs"][pkey]
+        v = verdicts_by_pair[pkey]["pairs"][pkey]["verdict"]
+        for lineno, cells in s0_tab.rows:
+            if tok_a in cells[0] and tok_b in cells[0]:
+                matched = True
+                # Col 1: S_C3a AUROC (resid / p)
+                n1 = _extract_all_numbers(cells[1])
+                _check_close(f"{doc_label}:{lineno} [{pkey}:S_C3a] auroc", n1[0], float(p["methods"]["S_C3a_doc_ks_lift"]["auroc"]), tol, res, verbose)
+                _check_close(f"{doc_label}:{lineno} [{pkey}:S_C3a] iso_resid", n1[1], float(p["residualization_iso_ppl"]["S_C3a_doc_ks_lift"]["iso_resid_auroc"]), tol, res, verbose)
+                _check_close_pval(f"{doc_label}:{lineno} [{pkey}:S_C3a] iso_p", n1[2], float(p["residualization_iso_ppl"]["S_C3a_doc_ks_lift"]["iso_lrt_p"]), res, verbose)
+
+                # Col 2: S_C1_orth AUROC (resid / p)
+                n2 = _extract_all_numbers(cells[2])
+                _check_close(f"{doc_label}:{lineno} [{pkey}:S_C1] auroc", n2[0], float(p["methods"]["S_C1_orth"]["auroc"]), tol, res, verbose)
+                _check_close(f"{doc_label}:{lineno} [{pkey}:S_C1] iso_resid", n2[1], float(p["residualization_iso_ppl"]["S_C1_orth"]["iso_resid_auroc"]), tol, res, verbose)
+                _check_close_pval(f"{doc_label}:{lineno} [{pkey}:S_C1] iso_p", n2[2], float(p["residualization_iso_ppl"]["S_C1_orth"]["iso_lrt_p"]), res, verbose)
+
+                # Col 3: H_space AUROC (delta vs S_C1)
+                n3 = _extract_all_numbers(cells[3])
+                hs_auc = float(p["methods"]["H_space_procrustes"]["auroc"])
+                c1_auc = float(p["methods"]["S_C1_orth"]["auroc"])
+                _check_close(f"{doc_label}:{lineno} [{pkey}:H_space] auroc", n3[0], hs_auc, tol, res, verbose)
+                _check_close(f"{doc_label}:{lineno} [{pkey}:S_C1-H_space] diff", n3[1], c1_auc - hs_auc, tol, res, verbose)
+
+                # Col 4: S_C1_rshuf
+                _check_close(f"{doc_label}:{lineno} [{pkey}:S_C1_rshuf] auroc", _extract_first_number(cells[4]), float(p["methods"]["S_C1_rshuf"]["auroc"]), tol, res, verbose)
+
+                # Col 5: S_C3b_local_gram AUROC (resid / p)
+                n5 = _extract_all_numbers(cells[5])
+                _check_close(f"{doc_label}:{lineno} [{pkey}:S_C3b] auroc", n5[0], float(p["methods"]["S_C3b_local_gram"]["auroc"]), tol, res, verbose)
+                _check_close(f"{doc_label}:{lineno} [{pkey}:S_C3b] iso_resid", n5[1], float(p["residualization_iso_ppl"]["S_C3b_local_gram"]["iso_resid_auroc"]), tol, res, verbose)
+                _check_close_pval(f"{doc_label}:{lineno} [{pkey}:S_C3b] iso_p", n5[2], float(p["residualization_iso_ppl"]["S_C3b_local_gram"]["iso_lrt_p"]), res, verbose)
+
+                # Col 6: ESL FPR
+                _check_close(f"{doc_label}:{lineno} [{pkey}] esl_fpr", _extract_first_number(cells[6]), float(p["methods"]["S_C1_orth"]["ood_fpr_esl_at_dev1pct"]) * 100.0, 0.06, res, verbose)
+
+                # Col 7: Verdict
+                if v["decision"] in cells[7]:
+                    res.ok(f"{doc_label}:{lineno} [{pkey}] verdict={v['decision']}", verbose)
+                else:
+                    res.fail(f"{doc_label}:{lineno} [{pkey}] verdict mismatch: {cells[7]!r} vs {v['decision']!r}")
+                break
+        if not matched:
+            res.fail(f"{doc_label}: Stage-0 summary table missing row for {pkey}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Strict manifest number & GFM/LaTeX verifier for ORTHOGAUGE.")
     ap.add_argument(
@@ -728,6 +1172,10 @@ def main() -> int:
         "j_olmo2_1b_l87_metrics.json",
         "j_smollm2_1p7b_l87_metrics.json",
         "small3_triangle_alignment.json",
+        "stage0_analysis_3family.json",
+        "stage0_gate_q3b_smol_verdicts.json",
+        "stage0_gate_q3b_olmo1b_verdicts.json",
+        "stage0_gate_olmo1b_smol_verdicts.json",
     )
     for req in required_manifests:
         if req not in manifests:
@@ -745,6 +1193,12 @@ def main() -> int:
         "smollm2_1p7b": manifests["j_smollm2_1p7b_l87_metrics.json"],
     }
     alignment_manifest = manifests["small3_triangle_alignment.json"]
+    stage0_analysis = manifests["stage0_analysis_3family.json"]
+    stage0_verdicts = {
+        "q3b_smol": manifests["stage0_gate_q3b_smol_verdicts.json"],
+        "q3b_olmo1b": manifests["stage0_gate_q3b_olmo1b_verdicts.json"],
+        "olmo1b_smol": manifests["stage0_gate_olmo1b_smol_verdicts.json"],
+    }
 
     # 2. Verify each target document
     pending_summary: Dict[str, List[str]] = {}
@@ -774,16 +1228,21 @@ def main() -> int:
         else:
             res.ok(f"{doc_rel}: zero PENDING_* placeholders", args.verbose)
 
-        # 2b. GFM tables, LaTeX delimiters, links & privacy paths
+        # 2b. GFM tables, LaTeX delimiters, links, figures, disclosure & privacy paths
         tables = parse_markdown_tables(doc_rel, text, res)
         res.ok(f"{doc_rel}: parsed {len(tables)} GFM tables with valid structure", args.verbose)
         check_math_delimiters(doc_rel, text, res, args.verbose)
         check_links_and_paths(repo_root, doc_rel, text, args.allow_pending, res, args.verbose)
+        verify_figures_and_disclosure(repo_root, doc_rel, text, res, args.verbose)
 
         # 2c. Empirical manifest number verification
         verify_burst_a_counts(doc_rel, text, tables, burst_a, res, args.verbose)
         verify_j_metrics_tables(doc_rel, tables, j_manifests, args.tol, res, args.verbose)
         verify_alignment_tables(doc_rel, tables, alignment_manifest, args.tol, res, args.verbose)
+        if doc_rel == "paper/orthogauge.md":
+            verify_stage0_paper_tables(tables, stage0_analysis, stage0_verdicts, args.tol, res, args.verbose)
+        elif doc_rel == "README.md":
+            verify_stage0_readme_table(tables, stage0_analysis, stage0_verdicts, args.tol, res, args.verbose)
 
     # 3. Print summary report
     mode_label = "ALLOW-PENDING DRAFT MODE" if args.allow_pending else "STRICT PUBLICATION MODE"

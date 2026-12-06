@@ -8,7 +8,7 @@
 
 ORTHOGAUGE extends the Platonic Representation Hypothesis in Jacobian-Space ([`arXiv:2611.33304v1`](https://arxiv.org/abs/2611.33304)) from cross-family representation alignment to **zero-shot, training-free, first-order geometric AI text detection**. Rather than relying solely on zero-order final-layer token probabilities—which suffer from ESL iso-perplexity false positives, instruction-chat collapse, and decoding-time entropy shaping (`EASE`)—ORTHOGAUGE compares **static-stripped intermediate-layer Jacobian sensitivity circuits** across completely disjoint transformer families using isolated-vocabulary Procrustes rotations and word-centered J-space probe kernels.
 
-> **Execution Status:** Mathematical framework, 4 P0 + 5 P1 adversarial audit fixes, `5,972`-document open-data evaluation spine (`600`-doc `group_id`-disjoint `199 dev / 401 gate` Stage-0 pilot), three-family exact $87\%$-depth Jacobian extraction, real-GPU Theorem 2 VJP verification, and three-family cross-architecture alignment are verified from on-disk manifests in [`results/manifests/`](results/manifests/). Active Colab GPU runs for the frozen Stage-0 detection gate (`PENDING_STAGE0_GATE`) and 7B observer scaling (`PENDING_7B_PAIR`) drop directly into [`paper/orthogauge.md`](paper/orthogauge.md).
+> **Execution Status (Complete Stage-0 3-Family Falsification):** All core artifacts—4 P0 + 5 P1 adversarial audit fixes, `5,972`-document open-data spine (`600`-doc `group_id`-disjoint `199 dev / 401 gate` Stage-0 pilot), three-family exact `87%`-depth $J_\ell$ extraction, real-GPU Theorem 2 VJP verification (`< 1e-6` `fp32`), three-family cross-architecture alignment (`CKA_J` `0.8158`–`0.8510`), complete 3-pair 10,000-resample Stage-0 Kill-Gate evaluation (**unanimous 3/3 `HALT_H2_NULL`**), and all four publication figures—are verified from SHA-256 on-disk manifests in [`results/manifests/`](results/manifests/). Honoring [`PREREGISTRATION.md`](PREREGISTRATION.md), Stages 1–4 expansion and 7B scaling are halted; see [`paper/orthogauge.md`](paper/orthogauge.md) for full results and mechanistic discoveries.
 
 ---
 
@@ -51,6 +51,8 @@ Every number below is read verbatim from SHA-256-verified JSON manifests in [`re
 
 *Pre-registered numerical thresholds: `< 1e-4` (`float32`) and `< 1e-2` (`float16`/`bfloat16`). All three architectures pass by >100× in `float32` and 4.1×–6.8× in `float16`.*
 
+![Real-GPU Theorem 2 Single-Pass VJP Verification and Exact J_ell Extraction](paper/figures/fig2_theorem2_vjp_verification.png)
+
 ### 2. Three-Family Cross-Architecture Platonic Alignment (`87%` Depth, Stem-Disjoint Held-Out Words)
 
 | Disjoint Family Pair | `CKA_J` (J-Space) | `CKA_U` ($J = I$) | J-over-U Lift | `CKA_H` (Static $H$) | Orth. Val $\cos_{\mathrm{sym}}$ ($\eta = 1.0$) | Best Whitened $\eta$ | Whitened Val $\cos_{\mathrm{sym}}$ | Static $H$ Val $\cos_{\mathrm{sym}}$ | Shuffled Null $R^{\mathrm{shuf}}$ $\cos_{\mathrm{sym}}$ |
@@ -59,12 +61,30 @@ Every number below is read verbatim from SHA-256-verified JSON manifests in [`re
 | `Qwen2.5-3B` $\leftrightarrow$ `SmolLM2-1.7B` | `0.8510` | `0.6793` | `+0.1718` | `0.8674` | `0.6627` | `0.35` | `0.6817` | `0.6991` | `0.0010` |
 | `OLMo-2-0425-1B` $\leftrightarrow$ `SmolLM2-1.7B` | `0.8247` | `0.7249` | `+0.0998` | `0.9016` | `0.6659` | `0.20` | `0.6997` | `0.7036` | `0.0013` |
 
-*All three pairs exceed the Stage-0 `CKA_J >= 0.70` numerical gate (`0.8158`–`0.8510`), lift J-space alignment `+0.0998` to `+0.1718` above static unembeddings (`CKA_U`), and collapse cleanly to `0.0009`–`0.0013` under shuffled-word null rotations. See [`paper/figures/fig1_cross_family_geometry.png`](paper/figures/fig1_cross_family_geometry.png) and [`paper/figures/fig2_theorem2_vjp_verification.png`](paper/figures/fig2_theorem2_vjp_verification.png).*
+*All three pairs clear the Stage-0 `CKA_J >= 0.70` numerical gate (`0.8158`–`0.8510`), lift J-space alignment `+0.0998` to `+0.1718` above static unembeddings (`CKA_U`), and achieve `>510×` orthogonal (`>540×` whitened) validation cosine lift over shuffled-word null rotations (`0.0009`–`0.0013`).*
 
-### 3. Active GPU Runs (`PENDING_STAGE0_GATE` / `PENDING_7B_PAIR`)
+![Cross-Family Platonic J-Space Alignment and Procrustes Transfer Geometry](paper/figures/fig1_cross_family_geometry.png)
 
-- **Stage-0 600-Doc Frozen Kill-Gate (`199 dev / 401 gate`):** `PENDING_STAGE0_GATE` — full leaderboard, Iso-PPL spline residualization, nested LRT, and ESL realized 1% FPR transfer across all three disjoint pairs.
-- **Primary 7B Triangle (`Qwen2.5-7B`, `OLMo-2-1124-7B`, `Mistral-7B-v0.3`):** `PENDING_7B_PAIR` — `87%` and `53%` depth exact $J_\ell$ extraction and out-of-sample gate evaluation.
+### 3. Complete Stage-0 3-Family Frozen Kill-Gate Results (`HALT_H2_NULL` on 3/3 Pairs)
+
+Evaluated strictly out-of-sample on the `401`-document frozen `gate` fold (`10,000` cluster-bootstrap resamples; `dev`-locked `H3: Human > AI` sign `-1`; [`results/manifests/stage0_analysis_3family.json`](results/manifests/stage0_analysis_3family.json)):
+
+| Disjoint Pair | `S_C3a` Gate AUROC (Iso-PPL Resid / $p$) | `S_C1_orth` Gate AUROC (Iso-PPL Resid / $p$) | `H_space` Control AUROC ($\Delta$ vs. `S_C1`) | `S_C1_rshuf` Null (`+1` sign) | `S_C3b_local_gram` Gate AUROC (Iso-PPL Resid / $p$) | Primary ESL FPR (Native 1% Cal.) | Kill-Gate Verdict |
+|---|---|---|---|---|---|---:|:---:|
+| `Qwen2.5-3B` $\leftrightarrow$ `SmolLM2-1.7B` | `0.602` (`0.376` / `0.4298`) | `0.761` (`0.812` / `8.69e-10`) | `0.775` (`-0.014`) | `0.730` | `0.579` (**`0.792` / `6.58e-09`**) | `0.0%` | **`HALT_H2_NULL`** |
+| `Qwen2.5-3B` $\leftrightarrow$ `OLMo-2-0425-1B` | `0.630` (`0.550` / `0.8037`) | `0.717` (`0.432` / `0.5110`) | `0.713` (`+0.004`) | `0.637` | `0.566` (**`0.790` / `9.27e-04`**) | `0.0%` | **`HALT_H2_NULL`** |
+| `OLMo-2-0425-1B` $\leftrightarrow$ `SmolLM2-1.7B` | `0.523` (`0.376` / `0.0283`) | `0.754` (`0.560` / `0.0970`) | `0.761` (`-0.006`) | `0.655` | `0.620` (**`0.814` / `0.0020`**) | `0.0%` | **`HALT_H2_NULL`** |
+
+![Stage-0 Kill-Gate Leaderboard, Iso-PPL Residualized AUROC, and Nested Logistic LRT Significance](paper/figures/fig3_stage0_killgate_and_isoppl.png)
+
+**Core Scientific Takeaways:**
+
+- **Unanimous 3/3 Falsification Honored (`HALT_H2_NULL`):** Tier 1 (`S_C3a`) fails Gate 1 (`0.523`–`0.630` vs. shuffled null `0.596`–`0.637`) and Gate 2 (`0.376`–`0.550`). Tier 2 (`S_C1_orth`, `0.717`–`0.761`; whitened `0.722`–`0.769`) fails Gate 3 on 3/3 pairs against static `H_space_procrustes` (`0.713`–`0.775`, $\Delta \in [-0.014, +0.004] < +0.03$, Holm $p \ge 0.818$) and fails Gate 2 on 2/3 pairs (`0.432`, $p = 0.511$; `0.560`, $p = 0.097$). Per [`PREREGISTRATION.md`](PREREGISTRATION.md), full Stages 1–4 9,000-doc expansion is halted.
+- **Mean-Cone Anisotropy Confound:** Contextual span pullbacks share a dominant anisotropic cone, letting even random shuffled Procrustes `R_shuf` achieve `0.637`–`0.730` AUROC under an inverted `+1` sign. [`scripts/stage0_within_corpus_diag.py`](scripts/stage0_within_corpus_diag.py) implements the follow-up unit-normalized doc-centering and dev-cone-projection ablation ($g - (g \cdot \mu)\mu$) on a strictly within-corpus `400`-doc slice (`DetectRL-X` + `MAGE`).
+- **Rotation-Free `S_C3b_local_gram` Replicates 3/3 on Iso-PPL & Reveals a Regime Sign-Flip:** Double-centered within-document span Gram matrices cancel the global cone shift without needing Procrustes rotation $R$, making `S_C3b` the **sole** geometric signal passing Iso-PPL residualized detection across all 3/3 pairs (`0.792`, $p = 6.58 \times 10^{-9}$; `0.790`, $p = 9.27 \times 10^{-4}$; `0.814`, $p = 0.0020$). Its pooled Gate AUROC (`0.566`–`0.620`) is suppressed on all 3/3 pairs by a **regime sign-flip** between clean low-temperature AI (`0.273`–`0.373`, `H1: AI > Human`) versus paraphrased (`0.654`–`0.707`) and frontier chat AI (`0.747`–`0.779`, `H3: Human > AI`).
+- **Zero-Peeking ESL Fairness (`0.0%` ESL FPR) & Halted 7B Scope:** Under native `1%` FPR calibration transfer, all primary ORTHOGAUGE geometric signals (`S_C3a`, `S_C1`, `S_C3b`, `H_space`) achieve `0.0%` ESL FPR across all 3 pairs ($\le 3.0\%$ K5 cap), while several single-model probability baselines drift in Native/ESL calibration or collapse on paraphrased/frontier AI vs. ESL essays. 7B+ cross-family scaling (`Qwen2.5-7B ↔ OLMo-2-1124-7B ↔ Mistral-7B-v0.3`) was intentionally halted under the unanimous Kill-Gate (and encountered upstream Colab higher-VRAM capacity `503` contention after verifying batched `mb=8, chunk=32` execution fits in L4 VRAM); ready-to-run disk-chunked replication scripts live in [`scripts/stage0_burst_c_killgate.py`](scripts/stage0_burst_c_killgate.py) and [`scripts/stage1_7b_mistral_and_53pct.py`](scripts/stage1_7b_mistral_and_53pct.py).
+
+![Native 1% FPR Threshold Transfer and Per-Stratum AI Detection vs. ESL Human Essays](paper/figures/fig4_esl_fpr_and_strata.png)
 
 ---
 
@@ -129,13 +149,10 @@ pytest -q
 
 ### 3. Strict Manuscript Number & GFM/LaTeX Verifier
 
-Verifies every reported metric in `paper/orthogauge.md` and `README.md` against `results/manifests/*.json` within `<= 0.0005` tolerance and checks for GFM table, LaTeX delimiter, privacy path, and figure link hazards:
+Verifies every reported metric in `paper/orthogauge.md` and `README.md` against all JSON manifests in `results/manifests/` within `<= 0.0005` tolerance and checks GFM table column parity, LaTeX delimiter/percent hygiene, embedded figure links, privacy paths, and zero unresolved placeholders:
 
 ```bash
-# Pre-final draft mode (permits explicit PENDING_* placeholders & pending figures)
-python scripts/verify_paper_numbers.py --allow-pending
-
-# Strict publication gate (FAILS if any PENDING_* placeholder or missing figure remains)
+# Strict publication gate (zero unresolved placeholders, zero warnings)
 python scripts/verify_paper_numbers.py
 ```
 
@@ -147,17 +164,19 @@ Scans all tracked files and full git commit history for emails, private keys, to
 python scripts/audit_privacy.py
 ```
 
-### 5. Statistical Synthesis & Publication Figures (Post-GPU Scoring)
+### 5. Statistical Synthesis & Publication Figures
 
 ```bash
 python scripts/analyze_stage0_results.py \
-  --scores-parquet results/stage0_t4_3family_scores_600.parquet \
-  --out-json results/manifests/stage0_statistical_synthesis.json \
+  --scores-parquet results/stage0_scores_600_q3b_smol.parquet \
+                   results/stage0_scores_600_q3b_olmo1b.parquet \
+                   results/stage0_scores_600_olmo1b_smol.parquet \
+  --out-json results/manifests/stage0_analysis_3family.json \
+  --out-tables-md results/manifests/stage0_tables_3family.md \
   --n-boot 10000
 
 python scripts/generate_paper_figures.py \
-  --verdicts-json results/manifests/stage0_killgate_verdicts.json \
-  --synth-json results/manifests/stage0_statistical_synthesis.json \
+  --analysis-json results/manifests/stage0_analysis_3family.json \
   --out-dir paper/figures
 ```
 
