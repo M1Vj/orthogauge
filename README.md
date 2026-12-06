@@ -26,7 +26,7 @@ Mathematical guarantees below were pre-registered in [`PREREGISTRATION.md`](PRER
 
 | Guarantee | Scope | What ORTHOGAUGE v1.1 Enforces |
 |---|---|---|
-| **P0-1: Theorem 2 Predictor-Shifted Pullback** | `spans.py`, `jacobian.py` | Partitions suffix attention by **left-shifted predictor-position spans** $`\tilde{S}_m = \{t_1 - 1, \dots, t_k - 1\}`$ (isolating trailing position $`T-1`$), computing all $`M`$ exact multi-token span pullbacks in **one suffix backward pass** ($`\approx 1.26\,F_{\mathrm{full}}`$ at $`87\%`$ depth) and eliminating the $`18.7\%`$–$`76.4\%`$ unshifted-span gradient bug. |
+| **P0-1: Theorem 2 Predictor-Shifted Pullback** | `spans.py`, `jacobian.py` | Partitions suffix attention by **left-shifted predictor-position spans** $`\tilde{S}_m = \{t_1 - 1, \dots, t_k - 1\}`$ (isolating trailing position $`T-1`$), computing all $`M`$ exact multi-token span pullbacks in **one suffix backward pass** ($`\approx 1.26\,F_{\mathrm{full}}`$ at $`87\%`$ depth) and eliminating the $`4.2\%`$–$`63.8\%`$ unshifted-span gradient bug. |
 | **P0-2: Full Static Span Subspace Stripping** | `jacobian.py` | Orthonormalizes the full span subspace $`\mathcal{S}_m = \mathrm{span}(\{u_{a_j}, v_{a_j}\}_{j=1}^{k})`$ ($`\dim \le 2k \ll d`$) via rank-revealing thin SVD in `float64`, guaranteeing exact zero skip-connection leakage ($`\lVert g^\perp \rVert_2 = 0`$) under pure skip $`J = I`$ for all $`k \ge 1`$. |
 | **P0-3: Exact `Doc-KS-Lift` & Logit-Cov Control** | `kernels.py` | Computes exact word-centered cosine kernel $`K_S[s,t] = G_{st}/\sqrt{G_{ss}G_{tt}}`$ in $`O(NTd + N^2 T)`$ without $`O(d^3)`$ matrix square roots; proves strict $`\mathrm{GL}(d)`$ invariance at $`\beta = 0`$ vs. $`O(d)`$ invariance at $`\beta = 0.05`$ with top-1 PC deflation; mandates **Final-Layer Logit-Cov CKA** ($`K_{U, h_L}`$) control. |
 | **P0-4: Batched Exact $`J_\ell`$ Extraction** | `jacobian.py` | Extracts exact context-averaged $`J_\ell`$ at $`\ell \in \{53\%, 87\%\}`$ using `torch.autograd.grad(..., is_grads_batched=True)` in cotangent chunks of `64` and microbatches of `16`, fitting cleanly inside atomic GPU bursts. |
@@ -81,7 +81,7 @@ Out-of-sample evaluation was conducted on the `401`-document frozen `gate` fold 
 
 - **Unanimous 3/3 Falsification Honored (`HALT_H2_NULL`):** Tier 1 (`S_C3a`) misses Gate 1 (`0.523`–`0.630` against the shuffled null `0.596`–`0.637`) as well as Gate 2 (`0.376`–`0.550`). Tier 2 (`S_C1_orth`, `0.717`–`0.761`; whitened `0.722`–`0.769`) falls short of Gate 3 across all 3/3 pairs compared to static `H_space_procrustes` (`0.713`–`0.775`, $`\Delta \in [-0.014, +0.004] < +0.03`$, Holm $`p \ge 0.818`$) and misses Gate 2 on 2/3 pairs (`0.432`, $`p = 0.511`$; `0.560`, $`p = 0.097`$). Under [`PREREGISTRATION.md`](PREREGISTRATION.md), the full Stages 1–4 9,000-doc expansion remains halted.
 - **Mean-Cone Anisotropy Confound:** A dominant anisotropic cone runs through contextual span pullbacks. As a result, even random shuffled Procrustes `R_shuf` can reach `0.637`–`0.730` AUROC under an inverted `+1` sign. [`scripts/stage0_within_corpus_diag.py`](scripts/stage0_within_corpus_diag.py) runs the follow-up unit-normalized doc-centering and dev-cone-projection ablation ($`g - (g \cdot \mu)\mu`$) on a strictly within-corpus `400`-doc slice (`DetectRL-X` + `MAGE`).
-- **Rotation-Free `S_C3b_local_gram` Replicates 3/3 on Iso-PPL & Reveals a Regime Sign-Flip:** Double-centered within-document span Gram matrices cancel the global cone shift without needing Procrustes rotation $`R`$. That leaves `S_C3b` as the **sole** geometric signal passing Iso-PPL residualized detection across all 3/3 pairs (`0.792`, $`p = 6.58 \times 10^{-9}`$; `0.790`, $`p = 9.27 \times 10^{-4}`$; `0.814`, $`p = 0.0020`$). Across all 3/3 pairs, however, its pooled Gate AUROC (`0.566`–`0.620`) is held down by a **regime sign-flip** between clean low-temperature AI (`0.273`–`0.373`, `H1: AI > Human`) versus paraphrased (`0.654`–`0.707`) and frontier chat AI (`0.747`–`0.779`, `H3: Human > AI`).
+- **Exploratory Rotation-Free `S_C3b_local_gram` Replicates 3/3 on Iso-PPL & Reveals a Regime Sign-Flip:** Double-centered within-document span Gram matrices cancel the global cone shift without needing Procrustes rotation $`R`$. That leaves this exploratory companion diagnostic (`S_C3b`) as the **sole** geometric signal passing Iso-PPL residualized detection across all 3/3 pairs (`0.792`, $`p = 6.58 \times 10^{-9}`$; `0.790`, $`p = 9.27 \times 10^{-4}`$; `0.814`, $`p = 0.0020`$). Across all 3/3 pairs, however, its pooled Gate AUROC (`0.566`–`0.620`) is held down by a **regime sign-flip** between clean low-temperature AI (`0.273`–`0.373`, `H1: AI > Human`) versus paraphrased (`0.654`–`0.707`) and frontier chat AI (`0.747`–`0.779`, `H3: Human > AI`), warranting dedicated within-corpus confirmation prior to any deployment claims.
 - **Zero-Peeking ESL Fairness (`0.0%` ESL FPR) & Halted 7B Scope:** With native `1%` FPR calibration transfer, all primary ORTHOGAUGE geometric signals (`S_C3a`, `S_C1`, `S_C3b`, `H_space`) achieve `0.0%` ESL FPR across all 3 pairs ($`\le 3.0\%`$ K5 cap). By contrast, several single-model probability baselines drift in Native/ESL calibration or collapse on paraphrased/frontier AI vs. ESL essays. Meanwhile, 7B+ cross-family scaling (`Qwen2.5-7B ↔ OLMo-2-1124-7B ↔ Mistral-7B-v0.3`) was intentionally halted under the unanimous Kill-Gate. Upstream Colab higher-VRAM capacity `503` contention also occurred after confirming that batched `mb=8, chunk=32` execution fits in L4 VRAM. Ready-to-run disk-chunked replication scripts are available in [`scripts/stage0_burst_c_killgate.py`](scripts/stage0_burst_c_killgate.py) and [`scripts/stage1_7b_mistral_and_53pct.py`](scripts/stage1_7b_mistral_and_53pct.py).
 
 ![Native 1% FPR Threshold Transfer and Per-Stratum AI Detection vs. ESL Human Essays](paper/figures/fig4_esl_fpr_and_strata.png)
@@ -100,7 +100,7 @@ orthogauge/
 │   └── orthogauge_v1.1.yaml           # Pinned HF SHAs, depths, Procrustes/kernel/gate thresholds
 ├── paper/
 │   ├── orthogauge.md                  # Publication-grade manuscript with verified tables & math
-│   └── figures/                       # Publication figures (PNG/PDF)
+│   └── figures/                       # Publication figures (PNG + SVG)
 ├── results/
 │   └── manifests/                     # SHA-256 verified JSON metrics & summaries
 ├── src/orthogauge/
@@ -118,7 +118,7 @@ orthogauge/
 │   ├── verify_paper_numbers.py        # Strict manifest-vs-paper number & GFM/LaTeX verifier CLI
 │   ├── audit_privacy.py               # Automated secret, email & local-path privacy scanner
 │   ├── analyze_stage0_results.py      # Stage-5 statistical synthesis (DeLong, Holm, LRT, ESL drift)
-│   ├── generate_paper_figures.py      # Data-driven publication figure generator (PNG + PDF)
+│   ├── generate_paper_figures.py      # Data-driven publication figure generator (PNG + SVG)
 │   └── stage0_*.py / stage1_*.py / stage4_*.py  # Atomic resumable GPU burst pipelines
 └── tests/
     ├── test_theorem2_fd.py            # float64 central FD verification of Theorem 2 (Pre-Norm & Post-Norm)
@@ -167,10 +167,11 @@ python scripts/audit_privacy.py
 ### 5. Statistical Synthesis & Publication Figures
 
 ```bash
+# Requires Stage-0 score parquets generated via scripts/stage0_gate_from_atomic_j.py (gitignored under artifacts_tmp/)
 python scripts/analyze_stage0_results.py \
-  --scores-parquet results/stage0_scores_600_q3b_smol.parquet \
-                   results/stage0_scores_600_q3b_olmo1b.parquet \
-                   results/stage0_scores_600_olmo1b_smol.parquet \
+  --scores-parquet artifacts_tmp/stage0_gate_q3b_smol/stage0_scores_600_q3b_smol.parquet \
+                   artifacts_tmp/stage0_gate2/stage0_scores_600_q3b_olmo1b.parquet \
+                   artifacts_tmp/stage0_gate_olmo_smol/stage0_scores_600_olmo1b_smol.parquet \
   --out-json results/manifests/stage0_analysis_3family.json \
   --out-tables-md results/manifests/stage0_tables_3family.md \
   --n-boot 10000
@@ -196,7 +197,7 @@ Released under the [MIT License](LICENSE). If you use ORTHOGAUGE in your researc
 
 ```bibtex
 @software{mabansag2026orthogauge,
-  author  = {Mabansag, Vj},
+  author  = {Mabansag, Vj Formaran},
   title   = {{ORTHOGAUGE}: Zero-Shot Cross-Family Jacobian-Space AI Text Detection via Procrustes-Aligned Tangent Geometry},
   version = {1.1.0},
   year    = {2026},
